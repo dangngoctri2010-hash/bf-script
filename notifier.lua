@@ -7,6 +7,7 @@ end
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
 local USER_ID = "1319559771761672304" -- Tag @tridn0806
 local BELI_STEP = 2000000             -- Mốc 2,000,000 Beli (2M)
+local FRAG_STEP = 4000                -- Mốc 4,000 Fragments (4k)
 
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
@@ -34,8 +35,12 @@ local ISLAND_WATCHLIST = {
 local active = true
 local connections = {}
 local guiRef = nil
+local sbCount = 0
+local tsCount = 0
 local fruitCooldown = {}
+local spawnedFruitCooldown = {}
 local islandCooldown = {}
+local trackedModels = {}
 
 local function trackConn(conn)
     if conn then
@@ -95,10 +100,12 @@ end
 
 local function getStatsText()
     return string.format(
-        "👤 Nhân vật: **%s**\n💰 Beli hiện tại: **$%s**\n🟣 Fragments hiện tại: **f%s**",
+        "👤 Nhân vật: **%s**\n💰 Beli hiện tại: **$%s**\n🟣 Fragments hiện tại: **f%s**\n🌊 Sea Beast đã hạ: **%d**\n🦈 Terrorshark đã hạ: **%d**",
         player.Name,
         formatNum(beliVal.Value),
-        formatNum(fragVal.Value)
+        formatNum(fragVal.Value),
+        sbCount,
+        tsCount
     )
 end
 
@@ -107,7 +114,7 @@ trackConn(player.Chatted:Connect(function(msg)
     if not active then return end
     local lowerMsg = string.lower(msg):gsub("^%s+", ""):gsub("%s+$", "")
     if lowerMsg == "!check" or lowerMsg == "/check" then
-        sendWebhook("📊 Check thủ công", getStatsText(), 65535, false)
+        sendWebhook("📊 Check thông số (Lệnh chat)", getStatsText(), 65535, false)
     elseif lowerMsg == "!off" or lowerMsg == "/off" then
         stopScript()
     end
@@ -174,11 +181,11 @@ pcall(function()
 
     checkBtn.MouseButton1Click:Connect(function()
         if not active then return end
-        sendWebhook("📊 Check thủ công", getStatsText(), 65535, false)
-        checkBtn.Text = string.format("$%s | f%s", formatNum(beliVal.Value), formatNum(fragVal.Value))
-        checkBtn.Size = UDim2.new(0, 210, 0, 34)
-        stopBtn.Position = UDim2.new(0, 216, 0, 0)
-        frame.Size = UDim2.new(0, 278, 0, 34)
+        sendWebhook("📊 Check thông số (Nút bấm)", getStatsText(), 65535, false)
+        checkBtn.Text = string.format("$%s | f%s | SB:%d TS:%d", formatNum(beliVal.Value), formatNum(fragVal.Value), sbCount, tsCount)
+        checkBtn.Size = UDim2.new(0, 250, 0, 34)
+        stopBtn.Position = UDim2.new(0, 256, 0, 0)
+        frame.Size = UDim2.new(0, 318, 0, 34)
         task.delay(3, function()
             if active and checkBtn and checkBtn.Parent then
                 checkBtn.Text = "📊 CHECK"
@@ -192,7 +199,7 @@ pcall(function()
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 
--- 1. Báo ra đảo sự kiện biển (CÓ TAG + chống báo đúp 120 giây)
+-- 1. Đảo sự kiện spawn (CÓ TAG + chống báo đúp 120 giây)
 local function checkIslandObject(obj, isInitialScan)
     if not active or not obj then return end
     local key = string.lower(obj.Name)
@@ -235,23 +242,22 @@ if worldOrigin then
     end
 end
 
--- 2. Báo ra trái ác quỷ mới (CÓ TAG + bắt nhanh)
-local function isFruitTool(obj)
-    if not obj:IsA("Tool") then return false end
-    local name = string.lower(obj.Name)
-    return string.find(name, "fruit") ~= nil or string.find(name, "trái") ~= nil
+-- 2. Trái random / nhận được trái mới (CÓ TAG + bắt nhanh)
+local function isFruitName(name)
+    local lower = string.lower(tostring(name))
+    return string.find(lower, "fruit") ~= nil or string.find(lower, "trái") ~= nil
 end
 
 local function watchFruitContainer(container)
     if not container then return end
     trackConn(container.ChildAdded:Connect(function(item)
-        if not active or not isFruitTool(item) then return end
+        if not active or not item:IsA("Tool") or not isFruitName(item.Name) then return end
         local now = os.clock()
         if (now - (fruitCooldown[item.Name] or 0)) < 5 then return end
         fruitCooldown[item.Name] = now
 
         sendWebhook(
-            "🍎 Nhận được Trái Ác Quỷ mới!",
+            "🍎 Random / Nhận được Trái Ác Quỷ!",
             "🎉 Trái: **" .. item.Name .. "**\n" .. getStatsText(),
             15844367,
             true
@@ -267,8 +273,161 @@ trackConn(player.CharacterAdded:Connect(function(char)
     watchFruitContainer(char)
 end))
 
--- 3. Báo mốc 2M Beli (CÓ TAG)
+-- 3. Trái spawn trên map trong Workspace (CÓ TAG)
+local function checkSpawnedFruit(obj, isInitialScan)
+    if not active or not obj then return end
+    if not (obj:IsA("Tool") or obj:IsA("Model")) then return end
+    if not isFruitName(obj.Name) then return end
+
+    local now = os.clock()
+    if (now - (spawnedFruitCooldown[obj.Name] or 0)) < 15 then return end
+    spawnedFruitCooldown[obj.Name] = now
+
+    local statusText = isInitialScan and "Đang nằm sẵn trên map!" or "Vừa spawn trên map!"
+    sendWebhook(
+        "🌳 Phát hiện Trái Ác Quỷ Spawn!",
+        string.format("🍏 Trái: **%s**\n📍 Trạng thái: **%s**\n%s", obj.Name, statusText, getStatsText()),
+        5763719,
+        true
+    )
+end
+
+for _, child in ipairs(Workspace:GetChildren()) do
+    checkSpawnedFruit(child, true)
+end
+trackConn(Workspace.ChildAdded:Connect(function(child)
+    task.wait(0.2)
+    checkSpawnedFruit(child, false)
+end))
+
+-- 4. Đếm & báo hạ Sea Beast / Terrorshark (KHÔNG tag)
+local function trackSeaEntity(model, kind)
+    if not active or not model or trackedModels[model] then return end
+    trackedModels[model] = true
+
+    local counted = false
+    local wasDamaged = false
+    local lastHealth = nil
+    local maxHealth = nil
+
+    local function markKilled()
+        if not active or counted then return end
+        counted = true
+        if kind == "SB" then
+            sbCount += 1
+            sendWebhook(
+                string.format("🌊 Hạ Sea Beast (#%d)", sbCount),
+                getStatsText(),
+                3066993,
+                false
+            )
+        else
+            tsCount += 1
+            sendWebhook(
+                string.format("🦈 Hạ Terrorshark (#%d)", tsCount),
+                getStatsText(),
+                15105570,
+                false
+            )
+        end
+    end
+
+    local function hookHealthObj(hpObj)
+        if not hpObj then return end
+        if hpObj:IsA("Humanoid") then
+            maxHealth = hpObj.MaxHealth
+            lastHealth = hpObj.Health
+            if lastHealth <= 0 then markKilled() return end
+            trackConn(hpObj.Died:Connect(markKilled))
+            trackConn(hpObj:GetPropertyChangedSignal("Health"):Connect(function()
+                lastHealth = hpObj.Health
+                if maxHealth and lastHealth < maxHealth then wasDamaged = true end
+                if lastHealth <= 0 then markKilled() end
+            end))
+        elseif hpObj:IsA("IntValue") or hpObj:IsA("NumberValue") then
+            maxHealth = maxHealth or hpObj.Value
+            lastHealth = hpObj.Value
+            if lastHealth <= 0 then markKilled() return end
+            trackConn(hpObj:GetPropertyChangedSignal("Value"):Connect(function()
+                lastHealth = hpObj.Value
+                if maxHealth and lastHealth < maxHealth then wasDamaged = true end
+                if lastHealth <= 0 then markKilled() end
+            end))
+        end
+    end
+
+    trackConn(model.AncestryChanged:Connect(function(_, parent)
+        if not parent and not counted and wasDamaged then
+            if maxHealth and lastHealth and lastHealth <= (maxHealth * 0.25) then
+                markKilled()
+            end
+        end
+    end))
+
+    task.spawn(function()
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if hum then hookHealthObj(hum) return end
+        local hpVal = model:FindFirstChild("Health", true)
+        if hpVal and (hpVal:IsA("IntValue") or hpVal:IsA("NumberValue")) then
+            hookHealthObj(hpVal)
+            return
+        end
+        for _ = 1, 10 do
+            if not active or not model.Parent then return end
+            task.wait(0.5)
+            hum = model:FindFirstChildOfClass("Humanoid")
+            if hum then hookHealthObj(hum) return end
+            hpVal = model:FindFirstChild("Health", true)
+            if hpVal and (hpVal:IsA("IntValue") or hpVal:IsA("NumberValue")) then
+                hookHealthObj(hpVal)
+                return
+            end
+        end
+    end)
+end
+
+local function watchSeaBeastsFolder(folder)
+    for _, sb in ipairs(folder:GetChildren()) do
+        trackSeaEntity(sb, "SB")
+    end
+    trackConn(folder.ChildAdded:Connect(function(sb)
+        trackSeaEntity(sb, "SB")
+    end))
+end
+
+local function checkEnemy(e)
+    local n = string.lower(e.Name)
+    if string.find(n, "terrorshark") or string.find(n, "terror shark") then
+        trackSeaEntity(e, "TS")
+    elseif string.find(n, "seabeast") or string.find(n, "sea beast") then
+        trackSeaEntity(e, "SB")
+    end
+end
+
+local function watchEnemiesFolder(folder)
+    for _, e in ipairs(folder:GetChildren()) do
+        checkEnemy(e)
+    end
+    trackConn(folder.ChildAdded:Connect(checkEnemy))
+end
+
+local sbFolder = Workspace:FindFirstChild("SeaBeasts")
+if sbFolder then watchSeaBeastsFolder(sbFolder) end
+
+local enemiesFolder = Workspace:FindFirstChild("Enemies")
+if enemiesFolder then watchEnemiesFolder(enemiesFolder) end
+
+trackConn(Workspace.ChildAdded:Connect(function(child)
+    if child.Name == "SeaBeasts" then
+        watchSeaBeastsFolder(child)
+    elseif child.Name == "Enemies" then
+        watchEnemiesFolder(child)
+    end
+end))
+
+-- 5. Báo mốc 2M Beli và 4k Fragments (KHÔNG tag)
 local lastBeliMilestone = math.floor(beliVal.Value / BELI_STEP)
+local lastFragMilestone = math.floor(fragVal.Value / FRAG_STEP)
 task.spawn(function()
     while active do
         task.wait(5)
@@ -282,7 +441,19 @@ task.spawn(function()
                 string.format("💰 Đạt mốc %dM Beli!", mocM),
                 getStatsText(),
                 16766720,
-                true
+                false
+            )
+        end
+
+        local curFragMilestone = math.floor(fragVal.Value / FRAG_STEP)
+        if curFragMilestone > lastFragMilestone then
+            lastFragMilestone = curFragMilestone
+            local mocK = curFragMilestone * (FRAG_STEP / 1000)
+            sendWebhook(
+                string.format("🟣 Đạt mốc %dk Fragments!", mocK),
+                getStatsText(),
+                10181046,
+                false
             )
         end
     end
