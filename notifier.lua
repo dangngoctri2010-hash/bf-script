@@ -202,7 +202,13 @@ pcall(function()
 
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
-
+-- Báo ngay khi vừa execute script (KHÔNG tag)
+sendWebhook(
+    "🟢 Script đã chạy!",
+    "Đã kích hoạt thông báo thành công.\n" .. getStatsText(),
+    5763719,
+    false
+)
 -- 1. Đảo sự kiện spawn (CÓ TAG + chống báo đúp 120 giây)
 local function checkIslandObject(obj, isInitialScan)
     if not active or not obj then return end
