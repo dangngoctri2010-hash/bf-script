@@ -118,19 +118,13 @@ local MOON_MAP_8 = {
 
 local function getMoonInfo()
     local sky = Lighting:FindFirstChildOfClass("Sky")
-    local tex = sky and sky.MoonTextureId or ""
-    local id = tex:match("%d+")
-    local phase = id and MOON_MAP_8[id] or nil
-    if not phase then
-        return "Không rõ", -1, false
-    end
-    if phase == 8 then
-        return "8/8 (🌕 FULL MOON)", 0, true
-    else
-        local left = 8 - phase
-        return string.format("%d/8 (còn %d đêm)", phase, left), left, false
-    end
+    local id = sky and sky.MoonTextureId:match("%d+")
+    local phase = id and MOON_MAP_8[id]
+    if not phase then return "Không rõ", false end
+    if phase == 8 then return "8/8 (Full Moon)", true end
+    return phase .. "/8", false
 end
+
 
 local function getStatsText()
     local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
