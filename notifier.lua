@@ -4,6 +4,27 @@ if getgenv().BF_Notifier_Cleanup then
     getgenv().BF_Notifier_Cleanup = nil
 end
 
+-- Tự động chạy lại mỗi khi Rejoin / Hop Server (queue_on_teleport)
+local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
+if qot and not getgenv().BF_Notifier_QOT then
+    getgenv().BF_Notifier_QOT = true
+    pcall(function()
+        qot([[
+            repeat task.wait(1) until game:IsLoaded()
+            local p = game:GetService("Players").LocalPlayer
+            if p then
+                local d = p:WaitForChild("Data", 30)
+                if d then
+                    d:WaitForChild("Beli", 15)
+                    d:WaitForChild("Fragments", 15)
+                end
+            end
+            task.wait(3)
+            loadstring(game:HttpGet("https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/main/notifier.lua?v=" .. os.time()))()
+        ]])
+    end)
+end
+
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
 local USER_ID = "1319559771761672304" -- Tag cá nhân @tridn0806
 local BELI_STEP = 2000000             -- Mốc 2,000,000 Beli (2M)
