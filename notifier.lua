@@ -1,10 +1,8 @@
--- dnt86210 Hub - Blox Fruits Notifier UI (Logo Toggle + Checkbox Menu)
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
 end
 
--- Auto chạy lại khi Rejoin / Hop Server (queue_on_teleport)
 local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
 if qot and not getgenv().BF_Notifier_QOT then
     getgenv().BF_Notifier_QOT = true
@@ -30,9 +28,9 @@ local LOGO_IMAGE_ID = "rbxassetid://92620665681904"
 local CONFIG_FILE = "dnt86210_notifier_cfg.json"
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
-local USER_ID = "1319559771761672304" -- Tag cá nhân @tridn0806
-local BELI_STEP = 2000000             -- Mốc 2,000,000 Beli (2M)
-local FRAG_STEP = 4000                -- Mốc 4,000 Fragments (4k)
+local USER_ID = "1319559771761672304"
+local BELI_STEP = 2000000
+local FRAG_STEP = 4000
 
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
@@ -48,7 +46,6 @@ if not req then
 end
 
 local Config = {
-    -- Thông báo
     NotifyStart = true,
     NotifyDisconnect = true,
     NotifyIsland = true,
@@ -56,7 +53,6 @@ local Config = {
     NotifyFruitSpawn = true,
     NotifyKill = true,
     NotifyMilestone = true,
-    -- Tag reo chuông
     PingDisconnect = true,
     PingIsland = true,
     PingFruitHeld = true,
@@ -114,26 +110,21 @@ local function getDataValue(name)
 end
 
 local function trackConn(conn)
-    if conn then
-        table.insert(connections, conn)
-    end
+    if conn then table.insert(connections, conn) end
     return conn
 end
 
 local function stopScript()
     if not active then return end
     active = false
-
     for _, conn in ipairs(connections) do
         pcall(function() conn:Disconnect() end)
     end
     table.clear(connections)
-
     if guiRef and guiRef.Parent then
         pcall(function() guiRef:Destroy() end)
         guiRef = nil
     end
-
     if getgenv().BF_Notifier_Cleanup == stopScript then
         getgenv().BF_Notifier_Cleanup = nil
     end
@@ -181,8 +172,6 @@ local function getStatsText()
     )
 end
 
--- UI: Logo dnt86210 + Menu Tick chọn thông báo & tag
-local toggleMenuFn = nil
 pcall(function()
     local guiParent = (gethui and gethui()) or CoreGui
     local oldGui = guiParent:FindFirstChild("dnt86210_HubGui")
@@ -205,7 +194,6 @@ pcall(function()
     end
     guiRef = gui
 
-    -- Nút logo nổi
     local logoBtn = Instance.new("ImageButton")
     logoBtn.Name = "LogoButton"
     logoBtn.Size = UDim2.new(0, 56, 0, 56)
@@ -239,7 +227,6 @@ pcall(function()
         badge.Parent = logoBtn
     end
 
-    -- Khung menu sổ ra khi bấm logo
     local menu = Instance.new("Frame")
     menu.Name = "MenuPanel"
     menu.Size = UDim2.new(0, 270, 0, 360)
@@ -356,7 +343,6 @@ pcall(function()
     addCheckbox("Tag khi có trái random / dư", "PingFruitHeld")
     addCheckbox("Tag khi có trái spawn map", "PingFruitSpawn")
 
-    -- Nút thao tác nhanh dưới đáy menu
     local checkBtn = Instance.new("TextButton")
     checkBtn.Size = UDim2.new(0.56, -8, 0, 32)
     checkBtn.Position = UDim2.new(0, 6, 1, -38)
@@ -385,11 +371,9 @@ pcall(function()
     sc.CornerRadius = UDim.new(0, 7)
     sc.Parent = stopBtn
 
-    toggleMenuFn = function()
+    logoBtn.MouseButton1Click:Connect(function()
         menu.Visible = not menu.Visible
-    end
-
-    logoBtn.MouseButton1Click:Connect(toggleMenuFn)
+    end)
 
     checkBtn.MouseButton1Click:Connect(function()
         if not active then return end
@@ -405,12 +389,10 @@ pcall(function()
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 
--- Báo ngay khi execute (nếu tick)
 if Config.NotifyStart then
     sendWebhook("🟢 Script đã chạy! (" .. HUB_NAME .. ")", "Đã kích hoạt thông báo thành công.\n" .. getStatsText(), 5763719, false)
 end
 
--- Lệnh chat nhanh
 trackConn(player.Chatted:Connect(function(msg)
     if not active then return end
     local lowerMsg = string.lower(msg):gsub("^%s+", ""):gsub("%s+$", "")
@@ -421,7 +403,6 @@ trackConn(player.Chatted:Connect(function(msg)
     end
 end))
 
--- 0. Văng game / mất kết nối
 local function notifyDisconnect(reason)
     if not active or sentDisconnect or not Config.NotifyDisconnect then return end
     sentDisconnect = true
@@ -435,9 +416,7 @@ local function notifyDisconnect(reason)
 end
 
 trackConn(GuiService.ErrorMessageChanged:Connect(function(msg)
-    if msg and msg ~= "" then
-        notifyDisconnect(msg)
-    end
+    if msg and msg ~= "" then notifyDisconnect(msg) end
 end))
 
 pcall(function()
@@ -453,7 +432,6 @@ pcall(function()
     end
 end)
 
--- 1. Đảo sự kiện spawn
 local function checkIslandObject(obj, isInitialScan)
     if not active or not obj or not Config.NotifyIsland then return end
     local key = string.lower(obj.Name)
@@ -474,12 +452,8 @@ local function checkIslandObject(obj, isInitialScan)
 end
 
 local function watchLocationsFolder(folder)
-    for _, loc in ipairs(folder:GetChildren()) do
-        checkIslandObject(loc, true)
-    end
-    trackConn(folder.ChildAdded:Connect(function(loc)
-        checkIslandObject(loc, false)
-    end))
+    for _, loc in ipairs(folder:GetChildren()) do checkIslandObject(loc, true) end
+    trackConn(folder.ChildAdded:Connect(function(loc) checkIslandObject(loc, false) end))
 end
 
 local worldOrigin = Workspace:FindFirstChild("_WorldOrigin")
@@ -489,14 +463,11 @@ if worldOrigin then
         watchLocationsFolder(locationsFolder)
     else
         trackConn(worldOrigin.ChildAdded:Connect(function(child)
-            if child.Name == "Locations" then
-                watchLocationsFolder(child)
-            end
+            if child.Name == "Locations" then watchLocationsFolder(child) end
         end))
     end
 end
 
--- 2. Trái random / dư trong người (mỗi trái chỉ báo 1 lần cho tới khi rời khỏi người)
 local function isFruitName(name)
     local lower = string.lower(tostring(name))
     return string.find(lower, "fruit") ~= nil or string.find(lower, "trái") ~= nil
@@ -541,9 +512,7 @@ end
 local function watchFruitContainer(container)
     if not container then return end
     scanExistingFruits(container)
-    trackConn(container.ChildAdded:Connect(function(item)
-        notifyFruitInInventory(item, false)
-    end))
+    trackConn(container.ChildAdded:Connect(function(item) notifyFruitInInventory(item, false) end))
     trackConn(container.ChildRemoved:Connect(function(item)
         if item:IsA("Tool") and isFruitName(item.Name) then
             task.delay(1, function()
@@ -564,7 +533,6 @@ trackConn(player.CharacterAdded:Connect(function(char)
     watchFruitContainer(char)
 end))
 
--- 3. Trái spawn trên map
 local function checkSpawnedFruit(obj, isInitialScan)
     if not active or not Config.NotifyFruitSpawn or not obj then return end
     if not (obj:IsA("Tool") or obj:IsA("Model")) then return end
@@ -583,15 +551,12 @@ local function checkSpawnedFruit(obj, isInitialScan)
     )
 end
 
-for _, child in ipairs(Workspace:GetChildren()) do
-    checkSpawnedFruit(child, true)
-end
+for _, child in ipairs(Workspace:GetChildren()) do checkSpawnedFruit(child, true) end
 trackConn(Workspace.ChildAdded:Connect(function(child)
     task.wait(0.2)
     checkSpawnedFruit(child, false)
 end))
 
--- 4. Theo dõi SB / TS để phân loại khi nhận thưởng
 local function registerEntity(model, kind)
     if not model then return end
     activeEntities[model] = { kind = kind, seenAt = os.clock() }
@@ -655,7 +620,6 @@ local function guessRecentKillKind()
     return "SB"
 end
 
--- 5. Kill xong mới tính tiền + mốc 2M Beli / 4k Fragments
 local lastBeli = getDataValue("Beli")
 local lastFrag = getDataValue("Fragments")
 local lastBeliMilestone = math.floor(lastBeli / BELI_STEP)
