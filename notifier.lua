@@ -1,4 +1,4 @@
--- dnt86210 Hub - 3 Tabs (Sea Event | Dungeon | Fruit) + 3-State Button (OFF / NOTI / TAG) + RGB Border
+-- dnt86210 Hub - 3 Tabs + 3-State Button + Role Tag + Night Counter + RGB Border
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
@@ -11,7 +11,7 @@ local LOGO_FILE = "dnt86210_logo.jpeg"
 local CONFIG_FILE = "dnt86210_notifier_3tab_cfg.json"
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
-local USER_ID = "1319559771761672304" -- @tridn0806
+local ROLE_ID = "1584560049454579762"
 local BELI_STEP = 2000000
 local FRAG_STEP = 4000
 
@@ -21,19 +21,20 @@ local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local req = (syn and syn.request) or http_request or request or (http and http.request)
 
--- Chế độ 3 trạng thái: 0 = TẮT, 1 = NOTI (không tag), 2 = TAG (có tag @tridn0806)
+-- Chế độ 3 trạng thái: 0 = TẮT, 1 = NOTI (không tag), 2 = TAG (có tag role)
 local Mode = {
-    Kill = 1,          -- Hạ SB / TS (mặc định báo thường)
-    Island = 2,        -- Đảo sự kiện (mặc định có tag)
-    Milestone = 1,     -- Mốc 2M / 4k
+    Kill = 1,          -- Hạ Sea Beast / Terrorshark
+    Island = 2,        -- Đảo sự kiện / Đêm
+    Milestone = 1,     -- Mốc 2 Triệu / 4 Nghìn
     Disconnect = 2,    -- Văng game / kick
-    DungeonFloor = 1,  -- Màn Dungeon (không tag)
-    DungeonEnergy = 2, -- Hết năng lượng Dungeon (có tag)
+    DungeonFloor = 1,  -- Màn Dungeon
+    DungeonEnergy = 2, -- Hết năng lượng Dungeon
     FruitHeld = 2,     -- Trái dư / random trong người
     FruitSpawn = 2,    -- Trái spawn map
 }
@@ -77,6 +78,8 @@ local guiRef = nil
 local statusLblRef = nil
 local sbCount, tsCount = 0, 0
 local dungeonCount, currentFloor = 0, 0
+local nightCount = 0
+local isCurrentlyNight = false
 local inDungeonSession = false
 local notifiedHeldFruits, spawnedFruitCooldown, islandCooldown = {}, {}, {}
 local activeEntities = {}
@@ -104,15 +107,15 @@ end
 local function getStatsText()
     local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
     return string.format(
-        "👤 Nhân vật: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 SB: **%d** | 🦈 TS: **%d**",
-        player.Name, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
+        "👤 Nhân vật: **%s**\n🌙 Đêm hiện tại: **Đêm #%d**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
+        player.Name, nightCount, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
     )
 end
 
 local function updateStatus()
     if statusLblRef and statusLblRef.Parent then
         local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Màn -"
-        statusLblRef.Text = string.format("Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d", dungeonCount, fTxt, sbCount, tsCount)
+        statusLblRef.Text = string.format("Đêm #%d • Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d", nightCount, dungeonCount, fTxt, sbCount, tsCount)
     end
 end
 
@@ -137,8 +140,8 @@ local function sendWebhook(title, desc, color, modeVal)
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
         }}
     }
-    if modeVal == 2 and USER_ID ~= "" then
-        payload.content = "<@" .. USER_ID .. ">"
+    if modeVal == 2 and ROLE_ID ~= "" then
+        payload.content = "<@&" .. ROLE_ID .. ">"
     end
     pcall(function()
         req({
@@ -149,6 +152,15 @@ local function sendWebhook(title, desc, color, modeVal)
         })
     end)
 end
+
+-- Khởi tạo trạng thái đêm hiện tại
+pcall(function()
+    local t = Lighting.ClockTime
+    if t >= 18 or t < 6 then
+        isCurrentlyNight = true
+        nightCount = 1
+    end
+end)
 
 -- Gửi thông báo chạy script ngay khi bật lên
 task.spawn(function()
@@ -236,7 +248,7 @@ pcall(function()
     end
 
     local menu = Instance.new("Frame")
-    menu.Size = UDim2.new(0, 380, 0, 212)
+    menu.Size = UDim2.new(0, 410, 0, 218)
     menu.Position = UDim2.new(0.09, 0, 0.20, 0)
     menu.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
     menu.BorderSizePixel = 0
@@ -261,14 +273,13 @@ pcall(function()
         menuGrad.Rotation = rot
     end))
 
-    -- Header + 3 tab ngang
     local topBar = Instance.new("Frame", menu)
     topBar.Size = UDim2.new(1, -12, 0, 30)
     topBar.Position = UDim2.new(0, 6, 0, 6)
     topBar.BackgroundTransparency = 1
 
     local title = Instance.new("TextLabel", topBar)
-    title.Size = UDim2.new(0, 86, 1, 0)
+    title.Size = UDim2.new(0, 96, 1, 0)
     title.BackgroundTransparency = 1
     title.Text = HUB_NAME
     title.TextColor3 = Color3.new(1, 1, 1)
@@ -277,8 +288,8 @@ pcall(function()
     title.TextXAlignment = Enum.TextXAlignment.Left
 
     local tabBar = Instance.new("Frame", topBar)
-    tabBar.Size = UDim2.new(0, 240, 0, 26)
-    tabBar.Position = UDim2.new(0, 90, 0.5, -13)
+    tabBar.Size = UDim2.new(0, 260, 0, 26)
+    tabBar.Position = UDim2.new(0, 102, 0.5, -13)
     tabBar.BackgroundTransparency = 1
 
     local closeBtn = Instance.new("TextButton", topBar)
@@ -295,7 +306,7 @@ pcall(function()
     hint.Size = UDim2.new(1, -16, 0, 14)
     hint.Position = UDim2.new(0, 8, 0, 37)
     hint.BackgroundTransparency = 1
-    hint.Text = "Bấm 1 lần: NOTI (không tag)  •  Bấm 2 lần: TAG (@tridn0806)  •  Lần 3: TẮT"
+    hint.Text = "Bấm 1 lần: NOTI (không tag)  •  Bấm 2 lần: TAG Role  •  Lần 3: TẮT"
     hint.TextColor3 = Color3.fromRGB(145, 155, 185)
     hint.Font = Enum.Font.Gotham
     hint.TextSize = 9
@@ -307,12 +318,12 @@ pcall(function()
     local function createPage(name)
         local p = Instance.new("Frame", menu)
         p.Name = name
-        p.Size = UDim2.new(1, -14, 1, -100)
+        p.Size = UDim2.new(1, -14, 1, -104)
         p.Position = UDim2.new(0, 7, 0, 56)
         p.BackgroundTransparency = 1
         p.Visible = false
         local grid = Instance.new("UIGridLayout", p)
-        grid.CellSize = UDim2.new(0.49, -2, 0, 44)
+        grid.CellSize = UDim2.new(0.495, -2, 0, 44)
         grid.CellPadding = UDim2.new(0, 6, 0, 8)
         grid.SortOrder = Enum.SortOrder.LayoutOrder
         pages[name] = p
@@ -347,19 +358,19 @@ pcall(function()
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
 
         local lbl = Instance.new("TextLabel", btn)
-        lbl.Size = UDim2.new(1, -56, 1, 0)
-        lbl.Position = UDim2.new(0, 10, 0, 0)
+        lbl.Size = UDim2.new(1, -54, 1, 0)
+        lbl.Position = UDim2.new(0, 8, 0, 0)
         lbl.BackgroundTransparency = 1
         lbl.Text = labelText
         lbl.TextColor3 = Color3.fromRGB(240, 243, 255)
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 11
+        lbl.TextSize = 9
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.TextTruncate = Enum.TextTruncate.AtEnd
 
         local badge = Instance.new("TextLabel", btn)
-        badge.Size = UDim2.new(0, 44, 0, 22)
-        badge.Position = UDim2.new(1, -50, 0.5, -11)
+        badge.Size = UDim2.new(0, 42, 0, 22)
+        badge.Position = UDim2.new(1, -48, 0.5, -11)
         badge.TextColor3 = Color3.new(1, 1, 1)
         badge.Font = Enum.Font.GothamBlack
         badge.TextSize = 10
@@ -375,14 +386,14 @@ pcall(function()
     end
 
     -- Tab 1: Sea Event
-        makeTriBtn(pageSea, "🌊 Hạ Sea Beast / Terrorshark", "Kill", 1)
-    makeTriBtn(pageSea, "🏝️ Đảo sự kiện", "Island", 2)
+    makeTriBtn(pageSea, "🌊 Hạ Sea Beast / Terrorshark", "Kill", 1)
+    makeTriBtn(pageSea, "🏝️ Đảo sự kiện & Đêm", "Island", 2)
     makeTriBtn(pageSea, "💰 Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
     makeTriBtn(pageSea, "🔴 Văng game", "Disconnect", 4)
 
     -- Tab 2: Dungeon
     makeTriBtn(pageDungeon, "🏰 Màn Dungeon", "DungeonFloor", 1)
-    makeTriBtn(pageDungeon, "⚡ Hết năng lượng", "DungeonEnergy", 2)
+    makeTriBtn(pageDungeon, "⚡ Hết năng lượng Dungeon", "DungeonEnergy", 2)
 
     -- Tab 3: Fruit
     makeTriBtn(pageFruit, "🍎 Trái dư / random", "FruitHeld", 1)
@@ -395,33 +406,34 @@ pcall(function()
     footer.BackgroundTransparency = 1
 
     local statusLbl = Instance.new("TextLabel", footer)
-    statusLbl.Size = UDim2.new(0.45, 0, 1, 0)
+    statusLbl.Size = UDim2.new(0.62, 0, 1, 0)
     statusLbl.BackgroundTransparency = 1
     statusLbl.TextColor3 = Color3.fromRGB(115, 235, 160)
     statusLbl.Font = Enum.Font.GothamBold
-    statusLbl.TextSize = 10
+    statusLbl.TextSize = 9
     statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
     statusLblRef = statusLbl
     updateStatus()
 
     local checkBtn = Instance.new("TextButton", footer)
-    checkBtn.Size = UDim2.new(0.32, -4, 1, 0)
-    checkBtn.Position = UDim2.new(0.45, 0, 0, 0)
+    checkBtn.Size = UDim2.new(0.21, -4, 1, 0)
+    checkBtn.Position = UDim2.new(0.62, 2, 0, 0)
     checkBtn.BackgroundColor3 = Color3.fromRGB(48, 112, 235)
-    checkBtn.Text = "📊 CHECK"
+    checkBtn.Text = "CHECK"
     checkBtn.TextColor3 = Color3.new(1, 1, 1)
     checkBtn.Font = Enum.Font.GothamBold
-    checkBtn.TextSize = 11
+    checkBtn.TextSize = 10
     Instance.new("UICorner", checkBtn).CornerRadius = UDim.new(0, 8)
 
     local stopBtn = Instance.new("TextButton", footer)
-    stopBtn.Size = UDim2.new(0.23, -2, 1, 0)
-    stopBtn.Position = UDim2.new(0.77, 2, 0, 0)
+    stopBtn.Size = UDim2.new(0.17, -2, 1, 0)
+    stopBtn.Position = UDim2.new(0.83, 2, 0, 0)
     stopBtn.BackgroundColor3 = Color3.fromRGB(200, 52, 58)
-    stopBtn.Text = "✖ TẮT"
+    stopBtn.Text = "TẮT"
     stopBtn.TextColor3 = Color3.new(1, 1, 1)
     stopBtn.Font = Enum.Font.GothamBold
-    stopBtn.TextSize = 11
+    stopBtn.TextSize = 10
     Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 8)
 
     local function selectTab(name)
@@ -433,12 +445,12 @@ pcall(function()
 
     local tabDefs = {
         { "Sea", "Sea Event", 0 },
-        { "Dungeon", "Dungeon", 82 },
-        { "Fruit", "Fruit", 164 },
+        { "Dungeon", "Dungeon", 88 },
+        { "Fruit", "Fruit", 176 },
     }
     for _, t in ipairs(tabDefs) do
         local b = Instance.new("TextButton", tabBar)
-        b.Size = UDim2.new(0, 76, 1, 0)
+        b.Size = UDim2.new(0, 82, 1, 0)
         b.Position = UDim2.new(0, t[3], 0, 0)
         b.Text = t[2]
         b.TextColor3 = Color3.new(1, 1, 1)
@@ -454,13 +466,36 @@ pcall(function()
     closeBtn.MouseButton1Click:Connect(function() menu.Visible = false end)
     checkBtn.MouseButton1Click:Connect(function()
         sendWebhook("📊 Check thông số (" .. HUB_NAME .. ")", getStatsText(), 65535, 1)
-        checkBtn.Text = "✓ GỬI"
-        task.delay(1.2, function() if active and checkBtn.Parent then checkBtn.Text = "📊 CHECK" end end)
+        checkBtn.Text = "GỬI"
+        task.delay(1.2, function() if active and checkBtn.Parent then checkBtn.Text = "CHECK" end end)
     end)
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 
--- Dungeon tracker
+-- Theo dõi đêm thứ mấy
+task.spawn(function()
+    while active do
+        task.wait(2)
+        local t = Lighting.ClockTime
+        local nightNow = (t >= 18 or t < 6)
+        if nightNow and not isCurrentlyNight then
+            isCurrentlyNight = true
+            nightCount += 1
+            updateStatus()
+            sendWebhook(
+                string.format("🌙 Bắt đầu Đêm #%d", nightCount),
+                getStatsText(),
+                2895667,
+                Mode.Island
+            )
+        elseif not nightNow and isCurrentlyNight then
+            isCurrentlyNight = false
+            updateStatus()
+        end
+    end
+end)
+
+-- Dungeon tracker (lọc riêng năng lượng đi Dungeon)
 local function notifyOutOfEnergy(reason)
     if not active then return end
     local now = os.clock()
@@ -491,16 +526,12 @@ end
 local function parseDungeonText(raw)
     if type(raw) ~= "string" or raw == "" then return end
     local lower = string.lower(raw)
-
-    -- Chỉ bắt năng lượng / vé đi Dungeon (tránh nhầm Energy/Stamina nhân vật)
     local isDungeonCtx = lower:find("dungeon") or lower:find("raid") or lower:find("hầm ngục") or lower:find("vé") or lower:find("ticket") or lower:find("key")
     local isOutOf = lower:find("0/") or lower:find("= 0") or lower:find("hết") or lower:find("not enough") or lower:find("no ") or lower:find("empty") or lower:find("limit") or lower:find("out of")
-
     if isDungeonCtx and (lower:find("energy") or lower:find("năng lượng") or lower:find("ticket") or lower:find("vé") or lower:find("charge") or lower:find("lượt")) and isOutOf then
         notifyOutOfEnergy(raw)
         return
     end
-
     local f = raw:match("[Ff]loor%s*[:#%-]?%s*(%d+)") or raw:match("[Mm]àn%s*[:#%-]?%s*(%d+)") or raw:match("[Ss]tage%s*[:#%-]?%s*(%d+)") or raw:match("[Ww]ave%s*[:#%-]?%s*(%d+)")
     if f then updateDungeonFloor(tonumber(f)) end
 end
@@ -615,7 +646,7 @@ trackConn(Workspace.ChildAdded:Connect(function(obj)
     end
 end))
 
--- SB / TS + tiền + mốc
+-- Sea Beast / Terrorshark + tiền + mốc
 local function regEnt(m, kind)
     activeEntities[m] = { kind = kind }
     trackConn(m.AncestryChanged:Connect(function(_, p) if not p and activeEntities[m] then activeEntities[m].removedAt = os.clock() end end))
@@ -665,8 +696,8 @@ task.spawn(function()
         end
         lastBeli, lastFrag = curBeli, curFrag
         local bm = math.floor(curBeli / BELI_STEP)
-        if bm > lastBM then lastBM = bm; sendWebhook(string.format("💰 Mốc %dM Beli!", bm * 2), getStatsText(), 16766720, Mode.Milestone) end
+        if bm > lastBM then lastBM = bm; sendWebhook(string.format("💰 Mốc %d Triệu Beli!", bm * 2), getStatsText(), 16766720, Mode.Milestone) end
         local fm = math.floor(curFrag / FRAG_STEP)
-        if fm > lastFM then lastFM = fm; sendWebhook(string.format("🟣 Mốc %dk Frag!", fm * 4), getStatsText(), 10181046, Mode.Milestone) end
+        if fm > lastFM then lastFM = fm; sendWebhook(string.format("🟣 Mốc %d Nghìn Fragments!", fm * 4), getStatsText(), 10181046, Mode.Milestone) end
     end
 end)
