@@ -1,4 +1,4 @@
--- dnt86210 Hub - 3 Tabs + 3-State Button + Role Tag + Night Counter + RGB Border
+-- dnt86210 Hub - 3 Tabs + 3-State Button + Role Tag + Night & Moon (1/8 -> 8/8) + RGB Border
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
@@ -30,7 +30,7 @@ local req = (syn and syn.request) or http_request or request or (http and http.r
 -- Chế độ 3 trạng thái: 0 = TẮT, 1 = NOTI (không tag), 2 = TAG (có tag role)
 local Mode = {
     Kill = 1,          -- Hạ Sea Beast / Terrorshark
-    Island = 2,        -- Đảo sự kiện / Đêm
+    Island = 2,        -- Đảo sự kiện / Đêm & Moon
     Milestone = 1,     -- Mốc 2 Triệu / 4 Nghìn
     Disconnect = 2,    -- Văng game / kick
     DungeonFloor = 1,  -- Màn Dungeon
@@ -104,18 +104,48 @@ local function formatNum(n)
     return n < 0 and ("-" .. f) or f
 end
 
+-- Đọc Moon Phase chuẩn 1/8 -> 8/8 (8/8 = Full Moon)
+local MOON_MAP_8 = {
+    ["9709135895"] = 1, -- 1/8
+    ["9709139597"] = 2, -- 2/8
+    ["9709150401"] = 3, -- 3/8
+    ["9709143733"] = 4, -- 4/8
+    ["9709149052"] = 5, -- 5/8
+    ["9709149680"] = 6, -- 6/8
+    ["9709150086"] = 7, -- 7/8
+    ["9709149431"] = 8, -- 8/8 (Full Moon)
+}
+
+local function getMoonInfo()
+    local sky = Lighting:FindFirstChildOfClass("Sky")
+    local tex = sky and sky.MoonTextureId or ""
+    local id = tex:match("%d+")
+    local phase = id and MOON_MAP_8[id] or nil
+    if not phase then
+        return "Không rõ", -1, false
+    end
+    if phase == 8 then
+        return "8/8 (🌕 FULL MOON)", 0, true
+    else
+        local left = 8 - phase
+        return string.format("%d/8 (còn %d đêm)", phase, left), left, false
+    end
+end
+
 local function getStatsText()
     local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
+    local moonText = getMoonInfo()
     return string.format(
-        "👤 Nhân vật: **%s**\n🌙 Đêm hiện tại: **Đêm #%d**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
-        player.Name, nightCount, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
+        "👤 Nhân vật: **%s**\n🌙 Đêm hiện tại: **Đêm #%d**\n🌕 Mặt trăng: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
+        player.Name, nightCount, moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
     )
 end
 
 local function updateStatus()
     if statusLblRef and statusLblRef.Parent then
         local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Màn -"
-        statusLblRef.Text = string.format("Đêm #%d • Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d", nightCount, dungeonCount, fTxt, sbCount, tsCount)
+        local moonShort = getMoonInfo()
+        statusLblRef.Text = string.format("Đêm #%d • %s • DG:%d(%s) • SB:%d • TS:%d", nightCount, moonShort, dungeonCount, fTxt, sbCount, tsCount)
     end
 end
 
@@ -387,7 +417,7 @@ pcall(function()
 
     -- Tab 1: Sea Event
     makeTriBtn(pageSea, "🌊 Hạ Sea Beast / Terrorshark", "Kill", 1)
-    makeTriBtn(pageSea, "🏝️ Đảo sự kiện & Đêm", "Island", 2)
+    makeTriBtn(pageSea, "🏝️ Đảo sự kiện & Moon", "Island", 2)
     makeTriBtn(pageSea, "💰 Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
     makeTriBtn(pageSea, "🔴 Văng game", "Disconnect", 4)
 
@@ -472,7 +502,7 @@ pcall(function()
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 
--- Theo dõi đêm thứ mấy
+-- Theo dõi đêm thứ mấy & Moon Phase (1/8 -> 8/8)
 task.spawn(function()
     while active do
         task.wait(2)
@@ -481,13 +511,13 @@ task.spawn(function()
         if nightNow and not isCurrentlyNight then
             isCurrentlyNight = true
             nightCount += 1
+            local moonText, nightsLeft, isFull = getMoonInfo()
             updateStatus()
-            sendWebhook(
-                string.format("🌙 Bắt đầu Đêm #%d", nightCount),
-                getStatsText(),
-                2895667,
-                Mode.Island
-            )
+            local title = isFull
+                and string.format("🌕 FULL MOON! (Đêm #%d)", nightCount)
+                or string.format("🌙 Bắt đầu Đêm #%d • Trăng %s", nightCount, moonText)
+            local modeUse = isFull and 2 or Mode.Island
+            sendWebhook(title, getStatsText(), isFull and 16766720 or 2895667, modeUse)
         elseif not nightNow and isCurrentlyNight then
             isCurrentlyNight = false
             updateStatus()
