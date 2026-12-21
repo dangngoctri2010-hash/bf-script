@@ -118,11 +118,13 @@ local MOON_MAP_8 = {
 
 local function getMoonInfo()
     local sky = Lighting:FindFirstChildOfClass("Sky")
-    local id = sky and sky.MoonTextureId:match("%d+")
-    local phase = id and MOON_MAP_8[id]
-    if not phase then return "Không rõ", false end
-    if phase == 8 then return "8/8 (Full Moon)", true end
-    return phase .. "/8", false
+    local tex = sky and sky.MoonTextureId or ""
+    local id = tex:match("%d+")
+    local phase = id and MOON_MAP_8[id] or nil
+    if not phase then
+        return nil, false, false
+    end
+    return phase, (phase == 8), (phase == 7)
 end
 
 
@@ -138,10 +140,10 @@ end
 local function updateStatus()
     if statusLblRef and statusLblRef.Parent then
         local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Màn -"
-        local moonShort = getMoonInfo()
-        statusLblRef.Text = string.format("Đêm #%d • %s • DG:%d(%s) • SB:%d • TS:%d", nightCount, moonShort, dungeonCount, fTxt, sbCount, tsCount)
+        statusLblRef.Text = string.format("Đêm #%d • Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d", nightCount, dungeonCount, fTxt, sbCount, tsCount)
     end
 end
+
 
 local function stopScript()
     if not active then return end
@@ -505,13 +507,29 @@ task.spawn(function()
         if nightNow and not isCurrentlyNight then
             isCurrentlyNight = true
             nightCount += 1
-            local moonText, nightsLeft, isFull = getMoonInfo()
             updateStatus()
-            local title = isFull
-                and string.format("🌕 FULL MOON! (Đêm #%d)", nightCount)
-                or string.format("🌙 Bắt đầu Đêm #%d • Trăng %s", nightCount, moonText)
-            local modeUse = isFull and 2 or Mode.Island
-            sendWebhook(title, getStatsText(), isFull and 16766720 or 2895667, modeUse)
+
+            local phase, isFull, isNearFull = getMoonInfo()
+            if phase then
+                local alertKey = tostring(nightCount) .. ":" .. tostring(phase)
+                if isFull and lastMoonAlertKey ~= alertKey then
+                    lastMoonAlertKey = alertKey
+                    sendWebhook(
+                        string.format("🌕 FULL MOON (8/8) • Đêm #%d!", nightCount),
+                        "Trăng tròn đã lên, tranh thủ làm sự kiện.\n" .. getStatsText(),
+                        16766720,
+                        2 -- luôn ping role 1584560049454579762 khi Full Moon
+                    )
+                elseif isNearFull and lastMoonAlertKey ~= alertKey then
+                    lastMoonAlertKey = alertKey
+                    sendWebhook(
+                        string.format("🌖 Đêm cận Full Moon (7/8) • Đêm #%d", nightCount),
+                        "Đêm kế tiếp sẽ là Full Moon (8/8).\n" .. getStatsText(),
+                        15844367,
+                        Mode.Island -- theo nút Đảo sự kiện & Moon (OFF / NOTI / TAG)
+                    )
+                end
+            end
         elseif not nightNow and isCurrentlyNight then
             isCurrentlyNight = false
             updateStatus()
