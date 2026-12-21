@@ -34,7 +34,7 @@ local connections = {}
 local guiRef = nil
 local sbCount = 0
 local tsCount = 0
-local fruitCooldown = {}
+local notifiedHeldFruits = {} -- Mỗi trái dư trong người chỉ báo 1 lần
 local spawnedFruitCooldown = {}
 local islandCooldown = {}
 local lastKillReport = 0
@@ -288,24 +288,40 @@ if worldOrigin then
     end
 end
 
--- 2. Trái random / nhận được trái mới / dư trong người (CÓ TAG + bắt nhanh)
+-- 2. Trái random / nhận được trái mới / dư trong người (CÓ TAG - mỗi trái dư chỉ báo 1 lần)
 local function isFruitName(name)
     local lower = string.lower(tostring(name))
     return string.find(lower, "fruit") ~= nil or string.find(lower, "trái") ~= nil
 end
 
+local function isFruitStillInInventory(fruitName)
+    local bp = player:FindFirstChild("Backpack")
+    if bp then
+        for _, item in ipairs(bp:GetChildren()) do
+            if item:IsA("Tool") and item.Name == fruitName then return true end
+        end
+    end
+    local char = player.Character
+    if char then
+        for _, item in ipairs(char:GetChildren()) do
+            if item:IsA("Tool") and item.Name == fruitName then return true end
+        end
+    end
+    return false
+end
+
 local function notifyFruitInInventory(item, isInitialScan)
     if not active or not item or not item:IsA("Tool") or not isFruitName(item.Name) then return end
-    local now = os.clock()
-    -- Chống spam cùng 1 trái trong vòng 60 giây (nếu nó vẫn nằm trong người do dư)
-    if (now - (fruitCooldown[item.Name] or 0)) < 60 then return end
-    fruitCooldown[item.Name] = now
+    local name = item.Name
+
+    if notifiedHeldFruits[name] then return end
+    notifiedHeldFruits[name] = true
 
     local title = isInitialScan and "🍎 Đang có Trái Ác Quỷ trong người (dư / chưa cất)!" or "🍎 Random / Nhận được Trái Ác Quỷ!"
     local note = isInitialScan and "📦 Trạng thái: **Đang nằm trong người / Backpack**\n" or "📦 Trạng thái: **Vừa vào người / Random dư**\n"
     sendWebhook(
         title,
-        string.format("🎉 Trái: **%s**\n%s%s", item.Name, note, getStatsText()),
+        string.format("🎉 Trái: **%s**\n%s%s", name, note, getStatsText()),
         15844367,
         true
     )
@@ -325,6 +341,15 @@ local function watchFruitContainer(container)
     scanExistingFruits(container)
     trackConn(container.ChildAdded:Connect(function(item)
         notifyFruitInInventory(item, false)
+    end))
+    trackConn(container.ChildRemoved:Connect(function(item)
+        if item:IsA("Tool") and isFruitName(item.Name) then
+            task.delay(1, function()
+                if active and not isFruitStillInInventory(item.Name) then
+                    notifiedHeldFruits[item.Name] = nil
+                end
+            end)
+        end
     end))
 end
 
