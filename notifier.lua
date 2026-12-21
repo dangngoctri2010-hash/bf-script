@@ -1,4 +1,4 @@
--- dnt86210 Hub - Blox Fruits Notifier + Dungeon Tracker (Full build)
+-- dnt86210 Hub - Modern UI + Auto-Enable All Notifiers + Dungeon Tracker
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
@@ -21,26 +21,29 @@ local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local req = (syn and syn.request) or http_request or request or (http and http.request)
 
+-- Mặc định TỰ BẬT toàn bộ
 local Config = {
     NotifyStart = true,
     NotifyDisconnect = true,
+    NotifyDungeon = true,
     NotifyIsland = true,
     NotifyFruitHeld = true,
     NotifyFruitSpawn = true,
     NotifyKill = true,
     NotifyMilestone = true,
-    NotifyDungeon = true,
+    PingDungeonEnergy = true,
     PingDisconnect = true,
     PingIsland = true,
     PingFruitHeld = true,
     PingFruitSpawn = true,
-    PingDungeonEnergy = true,
 }
 
+-- Chỉ nạp lại tùy chỉnh nếu file tồn tại; riêng NotifyStart luôn ưu tiên bật khi mới execute
 pcall(function()
     if isfile and readfile and isfile(CONFIG_FILE) then
         local decoded = HttpService:JSONDecode(readfile(CONFIG_FILE))
@@ -53,6 +56,7 @@ pcall(function()
         end
     end
 end)
+Config.NotifyStart = true
 
 local function saveConfig()
     if not writefile then return end
@@ -61,7 +65,7 @@ local function saveConfig()
     end)
 end
 
--- Auto chạy lại khi Rejoin / Hop Server (đặt sau Config)
+-- Auto chạy lại khi Rejoin / Hop Server
 pcall(function()
     local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
     if qot and not getgenv().BF_Notifier_QOT then
@@ -79,9 +83,9 @@ end)
 local active = true
 local connections = {}
 local guiRef = nil
+local statusLblRef = nil
 local sbCount, tsCount = 0, 0
-local dungeonCount = 0
-local currentFloor = 0
+local dungeonCount, currentFloor = 0, 0
 local inDungeonSession = false
 local notifiedHeldFruits, spawnedFruitCooldown, islandCooldown = {}, {}, {}
 local activeEntities = {}
@@ -92,6 +96,13 @@ local sentDisconnect = false
 local function trackConn(conn)
     if conn then table.insert(connections, conn) end
     return conn
+end
+
+local function updateStatusBar()
+    if statusLblRef and statusLblRef.Parent then
+        local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Chờ"
+        statusLblRef.Text = string.format("● Online  •  DG: %d (%s)  •  SB: %d  •  TS: %d", dungeonCount, fTxt, sbCount, tsCount)
+    end
 end
 
 local function stopScript()
@@ -148,6 +159,16 @@ local function getStatsText()
     )
 end
 
+-- Gửi thông báo chạy script NGAY LẬP TỨC khi bật lên
+task.spawn(function()
+    sendWebhook(
+        "🟢 Script đã chạy! (" .. HUB_NAME .. ")",
+        "Đã tự động bật toàn bộ thông báo.\n" .. getStatsText(),
+        5763719,
+        false
+    )
+end)
+
 local function applyLogo(btn)
     local customAsset = getcustomasset or getsynasset
     if customAsset and writefile and req then
@@ -175,7 +196,7 @@ local function applyLogo(btn)
     return false
 end
 
--- UI: Logo dnt86210 + Menu checkbox
+-- UI Modern Dark Glass + Toggle Switch + Gradient
 local uiOk, uiErr = pcall(function()
     local parent = (gethui and gethui()) or CoreGui
     local old = parent:FindFirstChild("dnt86210_HubGui")
@@ -191,14 +212,25 @@ local uiOk, uiErr = pcall(function()
     end
     guiRef = gui
 
+    -- Nút logo nổi
     local logoBtn = Instance.new("ImageButton")
-    logoBtn.Size = UDim2.new(0, 56, 0, 56)
+    logoBtn.Size = UDim2.new(0, 58, 0, 58)
     logoBtn.Position = UDim2.new(0.03, 0, 0.25, 0)
-    logoBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+    logoBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+    logoBtn.BorderSizePixel = 0
     logoBtn.Active = true
     logoBtn.Draggable = true
     logoBtn.Parent = gui
     Instance.new("UICorner", logoBtn).CornerRadius = UDim.new(1, 0)
+
+    local logoStroke = Instance.new("UIStroke", logoBtn)
+    logoStroke.Thickness = 2.5
+    logoStroke.Color = Color3.fromRGB(255, 200, 90)
+    local lg = Instance.new("UIGradient", logoStroke)
+    lg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 215, 100)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 115, 65)),
+    })
 
     local hasLogo = false
     pcall(function() hasLogo = applyLogo(logoBtn) end)
@@ -207,136 +239,211 @@ local uiOk, uiErr = pcall(function()
         lbl.Size = UDim2.new(1, 0, 1, 0)
         lbl.BackgroundTransparency = 1
         lbl.Text = "dnt\n86210"
-        lbl.TextColor3 = Color3.fromRGB(255, 235, 190)
+        lbl.TextColor3 = Color3.fromRGB(255, 232, 175)
         lbl.Font = Enum.Font.GothamBold
         lbl.TextSize = 11
         lbl.Parent = logoBtn
     end
 
+    -- Khung Menu chính
     local menu = Instance.new("Frame")
-    menu.Size = UDim2.new(0, 270, 0, 385)
-    menu.Position = UDim2.new(0.03, 64, 0.18, 0)
-    menu.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+    menu.Size = UDim2.new(0, 290, 0, 415)
+    menu.Position = UDim2.new(0.03, 68, 0.16, 0)
+    menu.BackgroundColor3 = Color3.fromRGB(16, 17, 25)
+    menu.BackgroundTransparency = 0.05
+    menu.BorderSizePixel = 0
     menu.Visible = false
     menu.Active = true
     menu.Draggable = true
+    menu.ClipsDescendants = true
     menu.Parent = gui
-    Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 12)
+    Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 16)
 
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -16, 0, 30)
-    title.Position = UDim2.new(0, 8, 0, 6)
+    local menuStroke = Instance.new("UIStroke", menu)
+    menuStroke.Thickness = 1.6
+    menuStroke.Color = Color3.fromRGB(255, 195, 90)
+    local mg = Instance.new("UIGradient", menuStroke)
+    mg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 205, 95)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(90, 130, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 120, 75)),
+    })
+
+    -- Header bar
+    local header = Instance.new("Frame", menu)
+    header.Size = UDim2.new(1, 0, 0, 56)
+    header.BackgroundColor3 = Color3.fromRGB(24, 26, 38)
+    header.BorderSizePixel = 0
+    Instance.new("UICorner", header).CornerRadius = UDim.new(0, 16)
+
+    local headerFix = Instance.new("Frame", header)
+    headerFix.Size = UDim2.new(1, 0, 0, 16)
+    headerFix.Position = UDim2.new(0, 0, 1, -16)
+    headerFix.BackgroundColor3 = Color3.fromRGB(24, 26, 38)
+    headerFix.BorderSizePixel = 0
+
+    local title = Instance.new("TextLabel", header)
+    title.Size = UDim2.new(1, -50, 0, 24)
+    title.Position = UDim2.new(0, 14, 0, 8)
     title.BackgroundTransparency = 1
-    title.Text = HUB_NAME .. " • Cài đặt"
-    title.TextColor3 = Color3.fromRGB(255, 215, 120)
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 13
+    title.Text = HUB_NAME .. " HUB"
+    title.TextColor3 = Color3.fromRGB(255, 218, 120)
+    title.Font = Enum.Font.GothamBlack
+    title.TextSize = 15
     title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Parent = menu
 
-    local scroll = Instance.new("ScrollingFrame")
-    scroll.Size = UDim2.new(1, -12, 1, -82)
-    scroll.Position = UDim2.new(0, 6, 0, 38)
+    local closeTop = Instance.new("TextButton", header)
+    closeTop.Size = UDim2.new(0, 26, 0, 26)
+    closeTop.Position = UDim2.new(1, -36, 0, 10)
+    closeTop.BackgroundColor3 = Color3.fromRGB(38, 40, 56)
+    closeTop.Text = "×"
+    closeTop.TextColor3 = Color3.fromRGB(220, 224, 240)
+    closeTop.Font = Enum.Font.GothamBold
+    closeTop.TextSize = 16
+    Instance.new("UICorner", closeTop).CornerRadius = UDim.new(1, 0)
+
+    local statusLbl = Instance.new("TextLabel", header)
+    statusLbl.Size = UDim2.new(1, -24, 0, 18)
+    statusLbl.Position = UDim2.new(0, 14, 0, 32)
+    statusLbl.BackgroundTransparency = 1
+    statusLbl.TextColor3 = Color3.fromRGB(115, 235, 160)
+    statusLbl.Font = Enum.Font.GothamMedium
+    statusLbl.TextSize = 11
+    statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statusLblRef = statusLbl
+    updateStatusBar()
+
+    -- Danh sách nút gạt
+    local scroll = Instance.new("ScrollingFrame", menu)
+    scroll.Size = UDim2.new(1, -16, 1, -118)
+    scroll.Position = UDim2.new(0, 8, 0, 62)
     scroll.BackgroundTransparency = 1
-    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(255, 195, 90)
     scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    scroll.Parent = menu
     Instance.new("UIListLayout", scroll).Padding = UDim.new(0, 6)
 
-    local function addBox(text, key)
-        local row = Instance.new("TextButton")
-        row.Size = UDim2.new(1, -6, 0, 28)
-        row.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
-        row.Text = ""
-        row.Parent = scroll
-        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
-
-        local box = Instance.new("TextLabel")
-        box.Size = UDim2.new(0, 20, 0, 20)
-        box.Position = UDim2.new(0, 6, 0.5, -10)
-        box.BackgroundColor3 = Config[key] and Color3.fromRGB(46, 160, 95) or Color3.fromRGB(55, 55, 70)
-        box.Text = Config[key] and "✓" or ""
-        box.TextColor3 = Color3.new(1, 1, 1)
-        box.Font = Enum.Font.GothamBold
-        box.TextSize = 13
-        box.Parent = row
-        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -34, 1, 0)
-        lbl.Position = UDim2.new(0, 32, 0, 0)
+    local function addSection(txt)
+        local lbl = Instance.new("TextLabel", scroll)
+        lbl.Size = UDim2.new(1, -6, 0, 20)
         lbl.BackgroundTransparency = 1
-        lbl.Text = text
-        lbl.TextColor3 = Color3.fromRGB(235, 238, 248)
-        lbl.Font = Enum.Font.Gotham
+        lbl.Text = "  " .. txt
+        lbl.TextColor3 = Color3.fromRGB(150, 165, 205)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+    end
+
+    local function addSwitch(labelText, key)
+        local row = Instance.new("TextButton", scroll)
+        row.Size = UDim2.new(1, -6, 0, 32)
+        row.BackgroundColor3 = Color3.fromRGB(26, 28, 40)
+        row.AutoButtonColor = false
+        row.Text = ""
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+
+        local lbl = Instance.new("TextLabel", row)
+        lbl.Size = UDim2.new(1, -58, 1, 0)
+        lbl.Position = UDim2.new(0, 10, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = labelText
+        lbl.TextColor3 = Color3.fromRGB(235, 238, 250)
+        lbl.Font = Enum.Font.GothamMedium
         lbl.TextSize = 12
         lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = row
+
+        local track = Instance.new("Frame", row)
+        track.Size = UDim2.new(0, 40, 0, 20)
+        track.Position = UDim2.new(1, -48, 0.5, -10)
+        track.BackgroundColor3 = Config[key] and Color3.fromRGB(45, 190, 115) or Color3.fromRGB(58, 60, 78)
+        track.BorderSizePixel = 0
+        Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+        local knob = Instance.new("Frame", track)
+        knob.Size = UDim2.new(0, 16, 0, 16)
+        knob.Position = Config[key] and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+        knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        knob.BorderSizePixel = 0
+        Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
         row.MouseButton1Click:Connect(function()
             Config[key] = not Config[key]
-            box.Text = Config[key] and "✓" or ""
-            box.BackgroundColor3 = Config[key] and Color3.fromRGB(46, 160, 95) or Color3.fromRGB(55, 55, 70)
+            local on = Config[key]
+            TweenService:Create(track, TweenInfo.new(0.15), {
+                BackgroundColor3 = on and Color3.fromRGB(45, 190, 115) or Color3.fromRGB(58, 60, 78)
+            }):Play()
+            TweenService:Create(knob, TweenInfo.new(0.15), {
+                Position = on and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+            }):Play()
             saveConfig()
         end)
     end
 
-    addBox("Báo khi script chạy", "NotifyStart")
-    addBox("Báo văng game", "NotifyDisconnect")
-    addBox("Báo màn Dungeon (không tag)", "NotifyDungeon")
-    addBox("Báo đảo sự kiện", "NotifyIsland")
-    addBox("Báo trái dư / random", "NotifyFruitHeld")
-    addBox("Báo trái spawn map", "NotifyFruitSpawn")
-    addBox("Báo hạ SB / TS", "NotifyKill")
-    addBox("Báo mốc 2M / 4k", "NotifyMilestone")
-    addBox("Tag khi hết năng lượng Dungeon", "PingDungeonEnergy")
-    addBox("Tag khi văng game", "PingDisconnect")
-    addBox("Tag khi ra đảo", "PingIsland")
-    addBox("Tag khi có trái dư", "PingFruitHeld")
-    addBox("Tag khi có trái map", "PingFruitSpawn")
+    addSection("THÔNG BÁO (TỰ BẬT MẶC ĐỊNH)")
+    addSwitch("Báo màn Dungeon (không tag)", "NotifyDungeon")
+    addSwitch("Báo đảo sự kiện spawn", "NotifyIsland")
+    addSwitch("Báo trái dư / random", "NotifyFruitHeld")
+    addSwitch("Báo trái spawn map", "NotifyFruitSpawn")
+    addSwitch("Báo hạ SB / TS (tính tiền)", "NotifyKill")
+    addSwitch("Báo mốc 2M Beli / 4k Frag", "NotifyMilestone")
+    addSwitch("Báo văng game / kick", "NotifyDisconnect")
 
-    local checkBtn = Instance.new("TextButton")
-    checkBtn.Size = UDim2.new(0.56, -8, 0, 32)
-    checkBtn.Position = UDim2.new(0, 6, 1, -38)
-    checkBtn.BackgroundColor3 = Color3.fromRGB(45, 110, 210)
-    checkBtn.Text = "📊 CHECK"
+    addSection("TAG REO CHUÔNG (@tridn0806)")
+    addSwitch("Tag khi hết năng lượng Dungeon", "PingDungeonEnergy")
+    addSwitch("Tag khi văng game", "PingDisconnect")
+    addSwitch("Tag khi ra đảo sự kiện", "PingIsland")
+    addSwitch("Tag khi có trái dư / random", "PingFruitHeld")
+    addSwitch("Tag khi có trái spawn map", "PingFruitSpawn")
+
+    -- Footer buttons
+    local checkBtn = Instance.new("TextButton", menu)
+    checkBtn.Size = UDim2.new(0.58, -10, 0, 36)
+    checkBtn.Position = UDim2.new(0, 8, 1, -44)
+    checkBtn.BackgroundColor3 = Color3.fromRGB(50, 115, 235)
+    checkBtn.Text = "📊 CHECK NOW"
     checkBtn.TextColor3 = Color3.new(1, 1, 1)
     checkBtn.Font = Enum.Font.GothamBold
-    checkBtn.TextSize = 11
-    checkBtn.Parent = menu
-    Instance.new("UICorner", checkBtn).CornerRadius = UDim.new(0, 7)
+    checkBtn.TextSize = 12
+    Instance.new("UICorner", checkBtn).CornerRadius = UDim.new(0, 10)
 
-    local stopBtn = Instance.new("TextButton")
-    stopBtn.Size = UDim2.new(0.44, -6, 0, 32)
-    stopBtn.Position = UDim2.new(0.56, 0, 1, -38)
-    stopBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 45)
+    local stopBtn = Instance.new("TextButton", menu)
+    stopBtn.Size = UDim2.new(0.42, -8, 0, 36)
+    stopBtn.Position = UDim2.new(0.58, 0, 1, -44)
+    stopBtn.BackgroundColor3 = Color3.fromRGB(200, 52, 58)
     stopBtn.Text = "✖ TẮT"
     stopBtn.TextColor3 = Color3.new(1, 1, 1)
     stopBtn.Font = Enum.Font.GothamBold
-    stopBtn.TextSize = 11
-    stopBtn.Parent = menu
-    Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 7)
+    stopBtn.TextSize = 12
+    Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 10)
 
-    logoBtn.MouseButton1Click:Connect(function() menu.Visible = not menu.Visible end)
+    local function toggleMenu()
+        menu.Visible = not menu.Visible
+    end
+    logoBtn.MouseButton1Click:Connect(toggleMenu)
+    closeTop.MouseButton1Click:Connect(function() menu.Visible = false end)
+
     checkBtn.MouseButton1Click:Connect(function()
-        sendWebhook("📊 Check (" .. HUB_NAME .. ")", getStatsText(), 65535, false)
+        sendWebhook("📊 Check thông số (" .. HUB_NAME .. ")", getStatsText(), 65535, false)
+        checkBtn.Text = "✓ ĐÃ GỬI"
+        task.delay(1.5, function()
+            if active and checkBtn and checkBtn.Parent then
+                checkBtn.Text = "📊 CHECK NOW"
+            end
+        end)
     end)
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 if not uiOk then warn("[dnt86210] UI lỗi:", uiErr) end
 
-if Config.NotifyStart then
-    sendWebhook("🟢 Script đã chạy! (" .. HUB_NAME .. ")", getStatsText(), 5763719, false)
-end
-
--- Dungeon tracker: báo màn liên tục (KHÔNG tag), hết năng lượng báo (CÓ tag nếu bật)
+-- Dungeon tracker: báo màn liên tục (KHÔNG tag), hết năng lượng báo (CÓ tag)
 local function notifyOutOfEnergy(reason)
     if not active then return end
     local now = os.clock()
     if (now - lastEnergyAlert) < 60 then return end
     lastEnergyAlert = now
     inDungeonSession = false
+    updateStatusBar()
     sendWebhook(
         "⚡ Hết năng lượng Dungeon!",
         "⚠️ " .. tostring(reason or "Không đủ năng lượng để vào / tiếp tục Dungeon") .. "\n" .. getStatsText(),
@@ -359,6 +466,7 @@ local function updateDungeonFloor(floorNum)
 
     if floorNum ~= currentFloor then
         currentFloor = floorNum
+        updateStatusBar()
         if Config.NotifyDungeon then
             sendWebhook(
                 string.format("🏰 Dungeon #%d • Màn %d", dungeonCount, currentFloor),
@@ -385,17 +493,14 @@ local function parseDungeonText(raw)
         or raw:match("[Mm]àn%s*[:#%-]?%s*(%d+)")
         or raw:match("[Ss]tage%s*[:#%-]?%s*(%d+)")
         or raw:match("[Ww]ave%s*[:#%-]?%s*(%d+)")
-    if f then
-        updateDungeonFloor(tonumber(f))
-    end
+    if f then updateDungeonFloor(tonumber(f)) end
 end
 
 local function watchTextObject(obj)
     if not obj or not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
     pcall(function() parseDungeonText(obj.Text) end)
     trackConn(obj:GetPropertyChangedSignal("Text"):Connect(function()
-        if not active then return end
-        parseDungeonText(obj.Text)
+        if active then parseDungeonText(obj.Text) end
     end))
 end
 
@@ -406,7 +511,6 @@ task.spawn(function()
     trackConn(pg.DescendantAdded:Connect(watchTextObject))
 end)
 
--- Theo dõi attribute / Value liên quan Floor & Energy
 local function scanAttrContainer(container)
     if not container then return end
     local function checkAttrs()
@@ -416,9 +520,7 @@ local function scanAttrContainer(container)
             if lk:find("floor") or lk:find("dungeon") or lk:find("stage") or lk:find("wave") then
                 if type(v) == "number" and v > 0 then updateDungeonFloor(v) end
             elseif lk:find("energy") or lk:find("stamina") or lk:find("ticket") then
-                if type(v) == "number" and v <= 0 then
-                    notifyOutOfEnergy(tostring(k) .. " = 0")
-                end
+                if type(v) == "number" and v <= 0 then notifyOutOfEnergy(tostring(k) .. " = 0") end
             end
         end
     end
@@ -556,9 +658,11 @@ task.spawn(function()
                 end
                 if kind == "TS" then
                     tsCount += 1
+                    updateStatusBar()
                     sendWebhook(string.format("🦈 Hạ Terrorshark (#%d)", tsCount), string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()), 15105570, false)
                 else
                     sbCount += 1
+                    updateStatusBar()
                     sendWebhook(string.format("🌊 Hạ Sea Beast (#%d)", sbCount), string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()), 3066993, false)
                 end
             end
