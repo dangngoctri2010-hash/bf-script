@@ -111,8 +111,8 @@ end
 
 local function updateStatus()
     if statusLblRef and statusLblRef.Parent then
-        local fTxt = currentFloor > 0 and ("M" .. currentFloor) or "-"
-        statusLblRef.Text = string.format("DG:%d(%s) • SB:%d • TS:%d", dungeonCount, fTxt, sbCount, tsCount)
+        local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Màn -"
+        statusLblRef.Text = string.format("Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d", dungeonCount, fTxt, sbCount, tsCount)
     end
 end
 
@@ -375,9 +375,9 @@ pcall(function()
     end
 
     -- Tab 1: Sea Event
-    makeTriBtn(pageSea, "🌊 Hạ SB / TS", "Kill", 1)
+        makeTriBtn(pageSea, "🌊 Hạ Sea Beast / Terrorshark", "Kill", 1)
     makeTriBtn(pageSea, "🏝️ Đảo sự kiện", "Island", 2)
-    makeTriBtn(pageSea, "💰 Mốc 2M / 4k", "Milestone", 3)
+    makeTriBtn(pageSea, "💰 Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
     makeTriBtn(pageSea, "🔴 Văng game", "Disconnect", 4)
 
     -- Tab 2: Dungeon
