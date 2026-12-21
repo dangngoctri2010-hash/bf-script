@@ -37,7 +37,7 @@ local fruitCooldown = {}
 local spawnedFruitCooldown = {}
 local islandCooldown = {}
 local lastKillReport = 0
-local activeEntities = {} -- Lưu trạng thái SB / TS đang sống gần đây để phân loại thưởng
+local activeEntities = {}
 
 local function getDataValue(name)
     local d = player:FindFirstChild("Data")
@@ -112,6 +112,14 @@ local function getStatsText()
         tsCount
     )
 end
+
+-- Báo ngay khi vừa execute script (KHÔNG tag)
+sendWebhook(
+    "🟢 Script đã chạy!",
+    "Đã kích hoạt thông báo thành công.\n" .. getStatsText(),
+    5763719,
+    false
+)
 
 -- Lệnh chat check nhanh / tắt nhanh: !check, /check, !off, /off
 trackConn(player.Chatted:Connect(function(msg)
@@ -202,13 +210,7 @@ pcall(function()
 
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
--- Báo ngay khi vừa execute script (KHÔNG tag)
-sendWebhook(
-    "🟢 Script đã chạy!",
-    "Đã kích hoạt thông báo thành công.\n" .. getStatsText(),
-    5763719,
-    false
-)
+
 -- 1. Đảo sự kiện spawn (CÓ TAG + chống báo đúp 120 giây)
 local function checkIslandObject(obj, isInitialScan)
     if not active or not obj then return end
@@ -360,7 +362,6 @@ trackConn(Workspace.ChildAdded:Connect(function(child)
     end
 end))
 
--- Xác định loại quái vừa bị hạ (ưu tiên TS nếu vừa biến mất gần nhất, mặc định SB)
 local function guessRecentKillKind()
     local now = os.clock()
     local latestKind = "SB"
@@ -403,12 +404,10 @@ task.spawn(function()
         local dBeli = curBeli - lastBeli
         local dFrag = curFrag - lastFrag
 
-        -- Khi thấy nhảy thưởng sự kiện biển (từ +100k Beli hoặc +100 Fragments trở lên)
         if dBeli >= 80000 or dFrag >= 100 then
             local baseBeli = lastBeli
             local baseFrag = lastFrag
 
-            -- Đợi thêm 1.2 giây để game cộng xong cả Beli lẫn Fragments
             task.wait(1.2)
             if not active then break end
 
@@ -443,7 +442,6 @@ task.spawn(function()
             lastBeli = curBeli
             lastFrag = curFrag
         else
-            -- Cập nhật nền nếu có thay đổi nhỏ (đánh quái lẻ, mua đồ...)
             lastBeli = curBeli
             lastFrag = curFrag
         end
