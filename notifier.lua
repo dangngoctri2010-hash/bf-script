@@ -1,4 +1,4 @@
--- dnt86210 Hub - 3 Tabs + 3-State Button + Role Tag + Night & Moon (1/8 -> 8/8) + RGB Border
+-- dnt86210 Hub - Blox Fruits Notifier (Clean Full Rewrite)
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
@@ -26,17 +26,21 @@ local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local req = (syn and syn.request) or http_request or request or (http and http.request)
+if not req then
+    warn("[dnt86210] Executor khong ho tro HTTP request")
+    return
+end
 
--- Chế độ 3 trạng thái: 0 = TẮT, 1 = NOTI (không tag), 2 = TAG (có tag role)
+-- 0 = TAT, 1 = NOTI (khong tag), 2 = TAG (co tag role)
 local Mode = {
-    Kill = 1,          -- Hạ Sea Beast / Terrorshark
-    Island = 2,        -- Đảo sự kiện / Đêm & Moon
-    Milestone = 1,     -- Mốc 2 Triệu / 4 Nghìn
-    Disconnect = 2,    -- Văng game / kick
-    DungeonFloor = 1,  -- Màn Dungeon
-    DungeonEnergy = 2, -- Hết năng lượng Dungeon
-    FruitHeld = 2,     -- Trái dư / random trong người
-    FruitSpawn = 2,    -- Trái spawn map
+    Kill = 1,
+    Island = 2,
+    Milestone = 1,
+    Disconnect = 2,
+    DungeonFloor = 1,
+    DungeonEnergy = 2,
+    FruitHeld = 2,
+    FruitSpawn = 2,
 }
 
 pcall(function()
@@ -54,10 +58,11 @@ end)
 
 local function saveConfig()
     if not writefile then return end
-    pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(Mode)) end)
+    pcall(function()
+        writefile(CONFIG_FILE, HttpService:JSONEncode(Mode))
+    end)
 end
 
--- Auto chạy lại khi Rejoin / Hop Server
 pcall(function()
     local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
     if qot and not getgenv().BF_Notifier_QOT then
@@ -80,9 +85,12 @@ local sbCount, tsCount = 0, 0
 local dungeonCount, currentFloor = 0, 0
 local nightCount = 0
 local isCurrentlyNight = false
+local lastMoonAlertKey = ""
 local inDungeonSession = false
 local notifiedHeldFruits, spawnedFruitCooldown, islandCooldown = {}, {}, {}
 local activeEntities = {}
+local lastSeenKind = "SB"
+local lastSeenAt = 0
 local lastKillReport = 0
 local lastEnergyAlert = 0
 local sentDisconnect = false
@@ -104,36 +112,11 @@ local function formatNum(n)
     return n < 0 and ("-" .. f) or f
 end
 
--- Đọc Moon Phase chuẩn 1/8 -> 8/8 (8/8 = Full Moon)
-local MOON_MAP_8 = {
-    ["9709135895"] = 1, -- 1/8
-    ["9709139597"] = 2, -- 2/8
-    ["9709150401"] = 3, -- 3/8
-    ["9709143733"] = 4, -- 4/8
-    ["9709149052"] = 5, -- 5/8
-    ["9709149680"] = 6, -- 6/8
-    ["9709150086"] = 7, -- 7/8
-    ["9709149431"] = 8, -- 8/8 (Full Moon)
-}
-
-local function getMoonInfo()
-    local sky = Lighting:FindFirstChildOfClass("Sky")
-    local tex = sky and sky.MoonTextureId or ""
-    local id = tex:match("%d+")
-    local phase = id and MOON_MAP_8[id] or nil
-    if not phase then
-        return nil, false, false
-    end
-    return phase, (phase == 8), (phase == 7)
-end
-
-
 local function getStatsText()
     local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
-    local moonText = getMoonInfo()
     return string.format(
-        "👤 Nhân vật: **%s**\n🌙 Đêm hiện tại: **Đêm #%d**\n🌕 Mặt trăng: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
-        player.Name, nightCount, moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
+        "👤 Nhân vật: **%s**\n🌙 Đêm hiện tại: **Đêm #%d**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
+        player.Name, nightCount, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
     )
 end
 
@@ -143,7 +126,6 @@ local function updateStatus()
         statusLblRef.Text = string.format("Đêm #%d • Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d", nightCount, dungeonCount, fTxt, sbCount, tsCount)
     end
 end
-
 
 local function stopScript()
     if not active then return end
@@ -156,8 +138,7 @@ end
 getgenv().BF_Notifier_Cleanup = stopScript
 
 local function sendWebhook(title, desc, color, modeVal)
-    if not active or not req then return end
-    if modeVal == 0 then return end
+    if not active or not req or modeVal == 0 then return end
     local payload = {
         embeds = {{
             title = title,
@@ -179,7 +160,6 @@ local function sendWebhook(title, desc, color, modeVal)
     end)
 end
 
--- Khởi tạo trạng thái đêm hiện tại
 pcall(function()
     local t = Lighting.ClockTime
     if t >= 18 or t < 6 then
@@ -188,7 +168,6 @@ pcall(function()
     end
 end)
 
--- Gửi thông báo chạy script ngay khi bật lên
 task.spawn(function()
     sendWebhook("🟢 Script đã chạy! (" .. HUB_NAME .. ")", "Đã tự động bật các thông báo mặc định.\n" .. getStatsText(), 5763719, 1)
 end)
@@ -229,7 +208,7 @@ local function makeRainbowSeq()
     })
 end
 
--- UI: Logo 44x44 + Menu ngang 3 tab (Sea Event | Dungeon | Fruit) + RGB Border
+-- UI 3 tab ngang + viền RGB
 pcall(function()
     local parent = (gethui and gethui()) or CoreGui
     local old = parent:FindFirstChild("dnt86210_HubGui")
@@ -338,9 +317,7 @@ pcall(function()
     hint.TextSize = 9
     hint.TextXAlignment = Enum.TextXAlignment.Left
 
-    local pages = {}
-    local tabBtns = {}
-
+    local pages, tabBtns = {}, {}
     local function createPage(name)
         local p = Instance.new("Frame", menu)
         p.Name = name
@@ -403,7 +380,6 @@ pcall(function()
         Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
 
         applyModeStyle(btn, badge, Mode[key])
-
         btn.MouseButton1Click:Connect(function()
             Mode[key] = (Mode[key] + 1) % 3
             applyModeStyle(btn, badge, Mode[key])
@@ -411,21 +387,17 @@ pcall(function()
         end)
     end
 
-    -- Tab 1: Sea Event
     makeTriBtn(pageSea, "🌊 Hạ Sea Beast / Terrorshark", "Kill", 1)
-    makeTriBtn(pageSea, "🏝️ Đảo sự kiện & Moon", "Island", 2)
+    makeTriBtn(pageSea, "🏝️ Đảo sự kiện & Full Moon", "Island", 2)
     makeTriBtn(pageSea, "💰 Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
     makeTriBtn(pageSea, "🔴 Văng game", "Disconnect", 4)
 
-    -- Tab 2: Dungeon
     makeTriBtn(pageDungeon, "🏰 Màn Dungeon", "DungeonFloor", 1)
     makeTriBtn(pageDungeon, "⚡ Hết năng lượng Dungeon", "DungeonEnergy", 2)
 
-    -- Tab 3: Fruit
     makeTriBtn(pageFruit, "🍎 Trái dư / random", "FruitHeld", 1)
     makeTriBtn(pageFruit, "🌳 Trái spawn map", "FruitSpawn", 2)
 
-    -- Footer cố định
     local footer = Instance.new("Frame", menu)
     footer.Size = UDim2.new(1, -14, 0, 32)
     footer.Position = UDim2.new(0, 7, 1, -38)
@@ -469,12 +441,7 @@ pcall(function()
         end
     end
 
-    local tabDefs = {
-        { "Sea", "Sea Event", 0 },
-        { "Dungeon", "Dungeon", 88 },
-        { "Fruit", "Fruit", 176 },
-    }
-    for _, t in ipairs(tabDefs) do
+    for _, t in ipairs({ { "Sea", "Sea Event", 0 }, { "Dungeon", "Dungeon", 88 }, { "Fruit", "Fruit", 176 } }) do
         local b = Instance.new("TextButton", tabBar)
         b.Size = UDim2.new(0, 82, 1, 0)
         b.Position = UDim2.new(0, t[3], 0, 0)
@@ -498,7 +465,19 @@ pcall(function()
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 
--- Theo dõi đêm thứ mấy & Moon Phase (1/8 -> 8/8)
+-- Moon Phase (chỉ báo khi 7/8 cận Full Moon hoặc 8/8 Full Moon)
+local MOON_MAP_8 = {
+    ["9709135895"] = 1, ["9709139597"] = 2, ["9709150401"] = 3, ["9709143733"] = 4,
+    ["9709149052"] = 5, ["9709149680"] = 6, ["9709150086"] = 7, ["9709149431"] = 8,
+}
+
+local function getMoonState()
+    local sky = Lighting:FindFirstChildOfClass("Sky")
+    local id = sky and tostring(sky.MoonTextureId or ""):match("%d+")
+    local phase = id and MOON_MAP_8[id]
+    return phase, (phase == 8), (phase == 7)
+end
+
 task.spawn(function()
     while active do
         task.wait(2)
@@ -508,26 +487,15 @@ task.spawn(function()
             isCurrentlyNight = true
             nightCount += 1
             updateStatus()
-
-            local phase, isFull, isNearFull = getMoonInfo()
+            local phase, isFull, isNearFull = getMoonState()
             if phase then
-                local alertKey = tostring(nightCount) .. ":" .. tostring(phase)
-                if isFull and lastMoonAlertKey ~= alertKey then
-                    lastMoonAlertKey = alertKey
-                    sendWebhook(
-                        string.format("🌕 FULL MOON (8/8) • Đêm #%d!", nightCount),
-                        "Trăng tròn đã lên, tranh thủ làm sự kiện.\n" .. getStatsText(),
-                        16766720,
-                        2 -- luôn ping role 1584560049454579762 khi Full Moon
-                    )
-                elseif isNearFull and lastMoonAlertKey ~= alertKey then
-                    lastMoonAlertKey = alertKey
-                    sendWebhook(
-                        string.format("🌖 Đêm cận Full Moon (7/8) • Đêm #%d", nightCount),
-                        "Đêm kế tiếp sẽ là Full Moon (8/8).\n" .. getStatsText(),
-                        15844367,
-                        Mode.Island -- theo nút Đảo sự kiện & Moon (OFF / NOTI / TAG)
-                    )
+                local key = tostring(nightCount) .. ":" .. tostring(phase)
+                if isFull and lastMoonAlertKey ~= key then
+                    lastMoonAlertKey = key
+                    sendWebhook("🌕 FULL MOON (8/8) • Đêm #" .. nightCount, getStatsText(), 16766720, 2)
+                elseif isNearFull and lastMoonAlertKey ~= key then
+                    lastMoonAlertKey = key
+                    sendWebhook("🌖 Đêm cận Full Moon (7/8) • Đêm #" .. nightCount, getStatsText(), 15844367, Mode.Island)
                 end
             end
         elseif not nightNow and isCurrentlyNight then
@@ -537,7 +505,7 @@ task.spawn(function()
     end
 end)
 
--- Dungeon tracker (lọc riêng năng lượng đi Dungeon)
+-- Dungeon tracker (chỉ lọc năng lượng đi Dungeon)
 local function notifyOutOfEnergy(reason)
     if not active then return end
     local now = os.clock()
@@ -552,11 +520,9 @@ local function updateDungeonFloor(floorNum)
     floorNum = tonumber(floorNum) or 0
     if floorNum <= 0 then return end
     if floorNum == 1 and (not inDungeonSession or currentFloor > 1) then
-        dungeonCount += 1
-        inDungeonSession = true
+        dungeonCount += 1; inDungeonSession = true
     elseif not inDungeonSession then
-        dungeonCount += 1
-        inDungeonSession = true
+        dungeonCount += 1; inDungeonSession = true
     end
     if floorNum ~= currentFloor then
         currentFloor = floorNum
@@ -571,8 +537,7 @@ local function parseDungeonText(raw)
     local isDungeonCtx = lower:find("dungeon") or lower:find("raid") or lower:find("hầm ngục") or lower:find("vé") or lower:find("ticket") or lower:find("key")
     local isOutOf = lower:find("0/") or lower:find("= 0") or lower:find("hết") or lower:find("not enough") or lower:find("no ") or lower:find("empty") or lower:find("limit") or lower:find("out of")
     if isDungeonCtx and (lower:find("energy") or lower:find("năng lượng") or lower:find("ticket") or lower:find("vé") or lower:find("charge") or lower:find("lượt")) and isOutOf then
-        notifyOutOfEnergy(raw)
-        return
+        notifyOutOfEnergy(raw); return
     end
     local f = raw:match("[Ff]loor%s*[:#%-]?%s*(%d+)") or raw:match("[Mm]àn%s*[:#%-]?%s*(%d+)") or raw:match("[Ss]tage%s*[:#%-]?%s*(%d+)") or raw:match("[Ww]ave%s*[:#%-]?%s*(%d+)")
     if f then updateDungeonFloor(tonumber(f)) end
@@ -688,22 +653,38 @@ trackConn(Workspace.ChildAdded:Connect(function(obj)
     end
 end))
 
--- Sea Beast / Terrorshark + tiền + mốc
-local function regEnt(m, kind)
-    activeEntities[m] = { kind = kind }
-    trackConn(m.AncestryChanged:Connect(function(_, p) if not p and activeEntities[m] then activeEntities[m].removedAt = os.clock() end end))
+-- Sea Beast & Terrorshark
+local function classifyEnemy(folderName, name)
+    local n = string.lower(tostring(name))
+    if n:find("terror") or n:find("shark") then return "TS" end
+    if folderName == "SeaBeasts" or n:find("beast") then return "SB" end
+    return nil
 end
+
+local function regEnt(m, kind)
+    if not m or not kind then return end
+    activeEntities[m] = { kind = kind, seenAt = os.clock() }
+    lastSeenKind = kind; lastSeenAt = os.clock()
+    local hum = m:FindFirstChildOfClass("Humanoid")
+    if hum then
+        trackConn(hum.Died:Connect(function()
+            if activeEntities[m] then activeEntities[m].removedAt = os.clock() end
+            lastSeenKind = kind; lastSeenAt = os.clock()
+        end))
+    end
+    trackConn(m.AncestryChanged:Connect(function(_, p)
+        if not p then
+            if activeEntities[m] then activeEntities[m].removedAt = os.clock() end
+            lastSeenKind = kind; lastSeenAt = os.clock()
+        end
+    end))
+end
+
 for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
     local f = Workspace:FindFirstChild(folderName)
     if f then
-        for _, m in ipairs(f:GetChildren()) do
-            local n = string.lower(m.Name)
-            if folderName == "SeaBeasts" or n:find("beast") then regEnt(m, "SB") elseif n:find("terror") then regEnt(m, "TS") end
-        end
-        trackConn(f.ChildAdded:Connect(function(m)
-            local n = string.lower(m.Name)
-            if folderName == "SeaBeasts" or n:find("beast") then regEnt(m, "SB") elseif n:find("terror") then regEnt(m, "TS") end
-        end))
+        for _, m in ipairs(f:GetChildren()) do regEnt(m, classifyEnemy(folderName, m.Name)) end
+        trackConn(f.ChildAdded:Connect(function(m) regEnt(m, classifyEnemy(folderName, m.Name)) end))
     end
 end
 
@@ -715,7 +696,7 @@ task.spawn(function()
         task.wait(0.8)
         local curBeli, curFrag = getDataValue("Beli"), getDataValue("Fragments")
         local dBeli, dFrag = curBeli - lastBeli, curFrag - lastFrag
-        if dBeli >= 80000 or dFrag >= 100 then
+        if dBeli >= 50000 or dFrag >= 50 then
             local b0, f0 = lastBeli, lastFrag
             task.wait(1.2)
             curBeli, curFrag = getDataValue("Beli"), getDataValue("Fragments")
@@ -723,10 +704,16 @@ task.spawn(function()
             local now = os.clock()
             if (now - lastKillReport) >= 3 then
                 lastKillReport = now
-                local kind = "SB"
+                local kind, bestTime = nil, 0
                 for m, info in pairs(activeEntities) do
-                    if info.removedAt and (now - info.removedAt) <= 8 then kind = info.kind; break end
+                    local tRef = info.removedAt or info.seenAt or 0
+                    if (now - tRef) <= 15 and tRef >= bestTime then
+                        bestTime = tRef; kind = info.kind
+                    end
                 end
+                if not kind and (now - lastSeenAt) <= 20 then kind = lastSeenKind end
+                kind = kind or "SB"
+
                 if kind == "TS" then
                     tsCount += 1; updateStatus()
                     sendWebhook(string.format("🦈 Hạ Terrorshark (#%d)", tsCount), string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()), 15105570, Mode.Kill)
