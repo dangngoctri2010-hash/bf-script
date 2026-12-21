@@ -1,10 +1,10 @@
--- Tự động tắt và dọn sạch bản cũ nếu đang chạy (chống chồng chéo)
+-- dnt86210 Hub - Blox Fruits Notifier UI (Logo Toggle + Checkbox Menu)
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
 end
 
--- Tự động chạy lại mỗi khi Rejoin / Hop Server (queue_on_teleport)
+-- Auto chạy lại khi Rejoin / Hop Server (queue_on_teleport)
 local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
 if qot and not getgenv().BF_Notifier_QOT then
     getgenv().BF_Notifier_QOT = true
@@ -25,6 +25,10 @@ if qot and not getgenv().BF_Notifier_QOT then
     end)
 end
 
+local HUB_NAME = "dnt86210"
+local LOGO_IMAGE_ID = "local LOGO_IMAGE_ID = "rbxassetid://92620665681904"
+local CONFIG_FILE = "dnt86210_notifier_cfg.json"
+
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
 local USER_ID = "1319559771761672304" -- Tag cá nhân @tridn0806
 local BELI_STEP = 2000000             -- Mốc 2,000,000 Beli (2M)
@@ -43,6 +47,47 @@ if not req then
     return
 end
 
+local Config = {
+    -- Thông báo
+    NotifyStart = true,
+    NotifyDisconnect = true,
+    NotifyIsland = true,
+    NotifyFruitHeld = true,
+    NotifyFruitSpawn = true,
+    NotifyKill = true,
+    NotifyMilestone = true,
+    -- Tag reo chuông
+    PingDisconnect = true,
+    PingIsland = true,
+    PingFruitHeld = true,
+    PingFruitSpawn = true,
+}
+
+local function loadConfig()
+    if not (isfile and readfile) then return end
+    pcall(function()
+        if isfile(CONFIG_FILE) then
+            local decoded = HttpService:JSONDecode(readfile(CONFIG_FILE))
+            if type(decoded) == "table" then
+                for k, v in pairs(decoded) do
+                    if Config[k] ~= nil and type(v) == "boolean" then
+                        Config[k] = v
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function saveConfig()
+    if not writefile then return end
+    pcall(function()
+        writefile(CONFIG_FILE, HttpService:JSONEncode(Config))
+    end)
+end
+
+loadConfig()
+
 local ISLAND_WATCHLIST = {
     ["mirage island"] = { label = "Mirage Island (Đảo Bí Ẩn)", icon = "🏝️", color = 3447003 },
     ["kitsune island"] = { label = "Kitsune Island (Đảo Hồ Ly)", icon = "🦊", color = 10181046 },
@@ -55,7 +100,7 @@ local connections = {}
 local guiRef = nil
 local sbCount = 0
 local tsCount = 0
-local notifiedHeldFruits = {} -- Mỗi trái dư trong người chỉ báo 1 lần
+local notifiedHeldFruits = {}
 local spawnedFruitCooldown = {}
 local islandCooldown = {}
 local lastKillReport = 0
@@ -136,24 +181,256 @@ local function getStatsText()
     )
 end
 
--- Báo ngay khi vừa execute script (KHÔNG tag)
-sendWebhook(
-    "🟢 Script đã chạy!",
-    "Đã kích hoạt thông báo thành công.\n" .. getStatsText(),
-    5763719,
-    false
-)
+-- UI: Logo dnt86210 + Menu Tick chọn thông báo & tag
+local toggleMenuFn = nil
+pcall(function()
+    local guiParent = (gethui and gethui()) or CoreGui
+    local oldGui = guiParent:FindFirstChild("dnt86210_HubGui")
+    if oldGui then oldGui:Destroy() end
+    local pg = player:FindFirstChild("PlayerGui")
+    if pg then
+        local oldInPg = pg:FindFirstChild("dnt86210_HubGui")
+        if oldInPg then oldInPg:Destroy() end
+    end
 
--- 0. Báo văng game / mất kết nối / bị Kick (CÓ TAG)
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "dnt86210_HubGui"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999
+
+    local placed = pcall(function() gui.Parent = guiParent end)
+    if not placed or not gui.Parent then
+        gui.Parent = player:WaitForChild("PlayerGui")
+    end
+    guiRef = gui
+
+    -- Nút logo nổi
+    local logoBtn = Instance.new("ImageButton")
+    logoBtn.Name = "LogoButton"
+    logoBtn.Size = UDim2.new(0, 56, 0, 56)
+    logoBtn.Position = UDim2.new(0.03, 0, 0.25, 0)
+    logoBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+    logoBtn.BorderSizePixel = 0
+    logoBtn.Active = true
+    logoBtn.Draggable = true
+    logoBtn.Parent = gui
+
+    local logoCorner = Instance.new("UICorner")
+    logoCorner.CornerRadius = UDim.new(1, 0)
+    logoCorner.Parent = logoBtn
+
+    local logoStroke = Instance.new("UIStroke")
+    logoStroke.Color = Color3.fromRGB(255, 195, 90)
+    logoStroke.Thickness = 2
+    logoStroke.Parent = logoBtn
+
+    if LOGO_IMAGE_ID ~= "" then
+        logoBtn.Image = LOGO_IMAGE_ID
+        logoBtn.ScaleType = Enum.ScaleType.Crop
+    else
+        local badge = Instance.new("TextLabel")
+        badge.Size = UDim2.new(1, 0, 1, 0)
+        badge.BackgroundTransparency = 1
+        badge.Text = "dnt\n86210"
+        badge.TextColor3 = Color3.fromRGB(255, 235, 190)
+        badge.Font = Enum.Font.GothamBold
+        badge.TextSize = 11
+        badge.Parent = logoBtn
+    end
+
+    -- Khung menu sổ ra khi bấm logo
+    local menu = Instance.new("Frame")
+    menu.Name = "MenuPanel"
+    menu.Size = UDim2.new(0, 270, 0, 360)
+    menu.Position = UDim2.new(0.03, 64, 0.20, 0)
+    menu.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+    menu.BorderSizePixel = 0
+    menu.Visible = false
+    menu.Active = true
+    menu.Draggable = true
+    menu.Parent = gui
+
+    local menuCorner = Instance.new("UICorner")
+    menuCorner.CornerRadius = UDim.new(0, 12)
+    menuCorner.Parent = menu
+
+    local menuStroke = Instance.new("UIStroke")
+    menuStroke.Color = Color3.fromRGB(70, 70, 95)
+    menuStroke.Thickness = 1.5
+    menuStroke.Parent = menu
+
+    local header = Instance.new("TextLabel")
+    header.Size = UDim2.new(1, -16, 0, 32)
+    header.Position = UDim2.new(0, 8, 0, 6)
+    header.BackgroundTransparency = 1
+    header.Text = HUB_NAME .. "  •  Cài đặt thông báo"
+    header.TextColor3 = Color3.fromRGB(255, 215, 120)
+    header.Font = Enum.Font.GothamBold
+    header.TextSize = 13
+    header.TextXAlignment = Enum.TextXAlignment.Left
+    header.Parent = menu
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -12, 1, -86)
+    scroll.Position = UDim2.new(0, 6, 0, 40)
+    scroll.BackgroundTransparency = 1
+    scroll.ScrollBarThickness = 4
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = menu
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 6)
+    layout.Parent = scroll
+
+    local function addSection(title)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -6, 0, 20)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = title
+        lbl.TextColor3 = Color3.fromRGB(160, 170, 200)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 11
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = scroll
+    end
+
+    local function addCheckbox(labelText, key)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -6, 0, 28)
+        row.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.Parent = scroll
+
+        local rc = Instance.new("UICorner")
+        rc.CornerRadius = UDim.new(0, 7)
+        rc.Parent = row
+
+        local box = Instance.new("TextLabel")
+        box.Size = UDim2.new(0, 20, 0, 20)
+        box.Position = UDim2.new(0, 6, 0.5, -10)
+        box.BackgroundColor3 = Config[key] and Color3.fromRGB(46, 160, 95) or Color3.fromRGB(55, 55, 70)
+        box.Text = Config[key] and "✓" or ""
+        box.TextColor3 = Color3.fromRGB(255, 255, 255)
+        box.Font = Enum.Font.GothamBold
+        box.TextSize = 13
+        box.Parent = row
+
+        local bc = Instance.new("UICorner")
+        bc.CornerRadius = UDim.new(0, 5)
+        bc.Parent = box
+
+        local txt = Instance.new("TextLabel")
+        txt.Size = UDim2.new(1, -34, 1, 0)
+        txt.Position = UDim2.new(0, 32, 0, 0)
+        txt.BackgroundTransparency = 1
+        txt.Text = labelText
+        txt.TextColor3 = Color3.fromRGB(235, 238, 248)
+        txt.Font = Enum.Font.Gotham
+        txt.TextSize = 12
+        txt.TextXAlignment = Enum.TextXAlignment.Left
+        txt.Parent = row
+
+        row.MouseButton1Click:Connect(function()
+            Config[key] = not Config[key]
+            box.Text = Config[key] and "✓" or ""
+            box.BackgroundColor3 = Config[key] and Color3.fromRGB(46, 160, 95) or Color3.fromRGB(55, 55, 70)
+            saveConfig()
+        end)
+    end
+
+    addSection("THÔNG BÁO")
+    addCheckbox("Báo khi script chạy", "NotifyStart")
+    addCheckbox("Báo văng game / mất kết nối", "NotifyDisconnect")
+    addCheckbox("Báo đảo sự kiện spawn", "NotifyIsland")
+    addCheckbox("Báo trái random / dư trong người", "NotifyFruitHeld")
+    addCheckbox("Báo trái spawn trên map", "NotifyFruitSpawn")
+    addCheckbox("Báo hạ SB / TS (tính tiền)", "NotifyKill")
+    addCheckbox("Báo mốc 2M Beli / 4k Frag", "NotifyMilestone")
+
+    addSection("TAG REO CHUÔNG (@tridn0806)")
+    addCheckbox("Tag khi văng game", "PingDisconnect")
+    addCheckbox("Tag khi ra đảo sự kiện", "PingIsland")
+    addCheckbox("Tag khi có trái random / dư", "PingFruitHeld")
+    addCheckbox("Tag khi có trái spawn map", "PingFruitSpawn")
+
+    -- Nút thao tác nhanh dưới đáy menu
+    local checkBtn = Instance.new("TextButton")
+    checkBtn.Size = UDim2.new(0.56, -8, 0, 32)
+    checkBtn.Position = UDim2.new(0, 6, 1, -38)
+    checkBtn.BackgroundColor3 = Color3.fromRGB(45, 110, 210)
+    checkBtn.Text = "📊 CHECK NOW"
+    checkBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    checkBtn.Font = Enum.Font.GothamBold
+    checkBtn.TextSize = 11
+    checkBtn.Parent = menu
+
+    local cc = Instance.new("UICorner")
+    cc.CornerRadius = UDim.new(0, 7)
+    cc.Parent = checkBtn
+
+    local stopBtn = Instance.new("TextButton")
+    stopBtn.Size = UDim2.new(0.44, -6, 0, 32)
+    stopBtn.Position = UDim2.new(0.56, 0, 1, -38)
+    stopBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 45)
+    stopBtn.Text = "✖ TẮT"
+    stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    stopBtn.Font = Enum.Font.GothamBold
+    stopBtn.TextSize = 11
+    stopBtn.Parent = menu
+
+    local sc = Instance.new("UICorner")
+    sc.CornerRadius = UDim.new(0, 7)
+    sc.Parent = stopBtn
+
+    toggleMenuFn = function()
+        menu.Visible = not menu.Visible
+    end
+
+    logoBtn.MouseButton1Click:Connect(toggleMenuFn)
+
+    checkBtn.MouseButton1Click:Connect(function()
+        if not active then return end
+        sendWebhook("📊 Check thông số (" .. HUB_NAME .. ")", getStatsText(), 65535, false)
+        checkBtn.Text = "✓ ĐÃ GỬI"
+        task.delay(1.5, function()
+            if active and checkBtn and checkBtn.Parent then
+                checkBtn.Text = "📊 CHECK NOW"
+            end
+        end)
+    end)
+
+    stopBtn.MouseButton1Click:Connect(stopScript)
+end)
+
+-- Báo ngay khi execute (nếu tick)
+if Config.NotifyStart then
+    sendWebhook("🟢 Script đã chạy! (" .. HUB_NAME .. ")", "Đã kích hoạt thông báo thành công.\n" .. getStatsText(), 5763719, false)
+end
+
+-- Lệnh chat nhanh
+trackConn(player.Chatted:Connect(function(msg)
+    if not active then return end
+    local lowerMsg = string.lower(msg):gsub("^%s+", ""):gsub("%s+$", "")
+    if lowerMsg == "!check" or lowerMsg == "/check" then
+        sendWebhook("📊 Check thông số (Lệnh chat)", getStatsText(), 65535, false)
+    elseif lowerMsg == "!off" or lowerMsg == "/off" then
+        stopScript()
+    end
+end))
+
+-- 0. Văng game / mất kết nối
 local function notifyDisconnect(reason)
-    if not active or sentDisconnect then return end
+    if not active or sentDisconnect or not Config.NotifyDisconnect then return end
     sentDisconnect = true
     local detail = (reason and reason ~= "") and reason or "Mất kết nối máy chủ hoặc bị Kick"
     sendWebhook(
         "🔴 Văng game / Mất kết nối!",
         "⚠️ Lý do: **" .. tostring(detail) .. "**\n" .. getStatsText(),
         15158332,
-        true
+        Config.PingDisconnect
     )
 end
 
@@ -176,99 +453,9 @@ pcall(function()
     end
 end)
 
--- Lệnh chat check nhanh / tắt nhanh: !check, /check, !off, /off
-trackConn(player.Chatted:Connect(function(msg)
-    if not active then return end
-    local lowerMsg = string.lower(msg):gsub("^%s+", ""):gsub("%s+$", "")
-    if lowerMsg == "!check" or lowerMsg == "/check" then
-        sendWebhook("📊 Check thông số (Lệnh chat)", getStatsText(), 65535, false)
-    elseif lowerMsg == "!off" or lowerMsg == "/off" then
-        stopScript()
-    end
-end))
-
--- Nút nổi CHECK & TẮT (ưu tiên gethui -> CoreGui -> PlayerGui cho Delta)
-pcall(function()
-    local guiParent = (gethui and gethui()) or CoreGui
-    local oldGui = guiParent:FindFirstChild("BF_CheckStatsGui")
-    if oldGui then oldGui:Destroy() end
-    local pg = player:FindFirstChild("PlayerGui")
-    if pg then
-        local oldInPg = pg:FindFirstChild("BF_CheckStatsGui")
-        if oldInPg then oldInPg:Destroy() end
-    end
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "BF_CheckStatsGui"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 999
-
-    local placed = pcall(function() gui.Parent = guiParent end)
-    if not placed or not gui.Parent then
-        gui.Parent = player:WaitForChild("PlayerGui")
-    end
-    guiRef = gui
-
-    local frame = Instance.new("Frame")
-    frame.Size = UDim2.new(0, 178, 0, 34)
-    frame.Position = UDim2.new(0.5, -89, 0.15, 0)
-    frame.BackgroundTransparency = 1
-    frame.Active = true
-    frame.Draggable = true
-    frame.Parent = gui
-
-    local checkBtn = Instance.new("TextButton")
-    checkBtn.Size = UDim2.new(0, 110, 0, 34)
-    checkBtn.Position = UDim2.new(0, 0, 0, 0)
-    checkBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-    checkBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    checkBtn.TextSize = 12
-    checkBtn.Font = Enum.Font.GothamBold
-    checkBtn.Text = "📊 CHECK"
-    checkBtn.Parent = frame
-
-    local c1 = Instance.new("UICorner")
-    c1.CornerRadius = UDim.new(0, 8)
-    c1.Parent = checkBtn
-
-    local stopBtn = Instance.new("TextButton")
-    stopBtn.Size = UDim2.new(0, 62, 0, 34)
-    stopBtn.Position = UDim2.new(0, 116, 0, 0)
-    stopBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 45)
-    stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    stopBtn.TextSize = 12
-    stopBtn.Font = Enum.Font.GothamBold
-    stopBtn.Text = "✖ TẮT"
-    stopBtn.Parent = frame
-
-    local c2 = Instance.new("UICorner")
-    c2.CornerRadius = UDim.new(0, 8)
-    c2.Parent = stopBtn
-
-    checkBtn.MouseButton1Click:Connect(function()
-        if not active then return end
-        sendWebhook("📊 Check thông số (Nút bấm)", getStatsText(), 65535, false)
-        checkBtn.Text = string.format("$%s | f%s | SB:%d TS:%d", formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), sbCount, tsCount)
-        checkBtn.Size = UDim2.new(0, 250, 0, 34)
-        stopBtn.Position = UDim2.new(0, 256, 0, 0)
-        frame.Size = UDim2.new(0, 318, 0, 34)
-        task.delay(3, function()
-            if active and checkBtn and checkBtn.Parent then
-                checkBtn.Text = "📊 CHECK"
-                checkBtn.Size = UDim2.new(0, 110, 0, 34)
-                stopBtn.Position = UDim2.new(0, 116, 0, 0)
-                frame.Size = UDim2.new(0, 178, 0, 34)
-            end
-        end)
-    end)
-
-    stopBtn.MouseButton1Click:Connect(stopScript)
-end)
-
--- 1. Đảo sự kiện spawn (CÓ TAG + chống báo đúp 120 giây)
+-- 1. Đảo sự kiện spawn
 local function checkIslandObject(obj, isInitialScan)
-    if not active or not obj then return end
+    if not active or not obj or not Config.NotifyIsland then return end
     local key = string.lower(obj.Name)
     local info = ISLAND_WATCHLIST[key]
     if not info then return end
@@ -282,7 +469,7 @@ local function checkIslandObject(obj, isInitialScan)
         string.format("%s Phát hiện %s!", info.icon, info.label),
         string.format("📍 Trạng thái: **%s**\n%s", statusText, getStatsText()),
         info.color,
-        true
+        Config.PingIsland
     )
 end
 
@@ -309,7 +496,7 @@ if worldOrigin then
     end
 end
 
--- 2. Trái random / nhận được trái mới / dư trong người (CÓ TAG - mỗi trái dư chỉ báo 1 lần)
+-- 2. Trái random / dư trong người (mỗi trái chỉ báo 1 lần cho tới khi rời khỏi người)
 local function isFruitName(name)
     local lower = string.lower(tostring(name))
     return string.find(lower, "fruit") ~= nil or string.find(lower, "trái") ~= nil
@@ -332,20 +519,14 @@ local function isFruitStillInInventory(fruitName)
 end
 
 local function notifyFruitInInventory(item, isInitialScan)
-    if not active or not item or not item:IsA("Tool") or not isFruitName(item.Name) then return end
+    if not active or not Config.NotifyFruitHeld or not item or not item:IsA("Tool") or not isFruitName(item.Name) then return end
     local name = item.Name
-
     if notifiedHeldFruits[name] then return end
     notifiedHeldFruits[name] = true
 
     local title = isInitialScan and "🍎 Đang có Trái Ác Quỷ trong người (dư / chưa cất)!" or "🍎 Random / Nhận được Trái Ác Quỷ!"
     local note = isInitialScan and "📦 Trạng thái: **Đang nằm trong người / Backpack**\n" or "📦 Trạng thái: **Vừa vào người / Random dư**\n"
-    sendWebhook(
-        title,
-        string.format("🎉 Trái: **%s**\n%s%s", name, note, getStatsText()),
-        15844367,
-        true
-    )
+    sendWebhook(title, string.format("🎉 Trái: **%s**\n%s%s", name, note, getStatsText()), 15844367, Config.PingFruitHeld)
 end
 
 local function scanExistingFruits(container)
@@ -383,9 +564,9 @@ trackConn(player.CharacterAdded:Connect(function(char)
     watchFruitContainer(char)
 end))
 
--- 3. Trái spawn trên map trong Workspace (CÓ TAG)
+-- 3. Trái spawn trên map
 local function checkSpawnedFruit(obj, isInitialScan)
-    if not active or not obj then return end
+    if not active or not Config.NotifyFruitSpawn or not obj then return end
     if not (obj:IsA("Tool") or obj:IsA("Model")) then return end
     if not isFruitName(obj.Name) then return end
 
@@ -398,7 +579,7 @@ local function checkSpawnedFruit(obj, isInitialScan)
         "🌳 Phát hiện Trái Ác Quỷ Spawn!",
         string.format("🍏 Trái: **%s**\n📍 Trạng thái: **%s**\n%s", obj.Name, statusText, getStatsText()),
         5763719,
-        true
+        Config.PingFruitSpawn
     )
 end
 
@@ -410,7 +591,7 @@ trackConn(Workspace.ChildAdded:Connect(function(child)
     checkSpawnedFruit(child, false)
 end))
 
--- 4. Theo dõi sự xuất hiện của SB / TS để gắn nhãn khi nhận thưởng
+-- 4. Theo dõi SB / TS để phân loại khi nhận thưởng
 local function registerEntity(model, kind)
     if not model then return end
     activeEntities[model] = { kind = kind, seenAt = os.clock() }
@@ -422,12 +603,8 @@ local function registerEntity(model, kind)
 end
 
 local function watchSeaBeastsFolder(folder)
-    for _, sb in ipairs(folder:GetChildren()) do
-        registerEntity(sb, "SB")
-    end
-    trackConn(folder.ChildAdded:Connect(function(sb)
-        registerEntity(sb, "SB")
-    end))
+    for _, sb in ipairs(folder:GetChildren()) do registerEntity(sb, "SB") end
+    trackConn(folder.ChildAdded:Connect(function(sb) registerEntity(sb, "SB") end))
 end
 
 local function checkEnemy(e)
@@ -440,24 +617,18 @@ local function checkEnemy(e)
 end
 
 local function watchEnemiesFolder(folder)
-    for _, e in ipairs(folder:GetChildren()) do
-        checkEnemy(e)
-    end
+    for _, e in ipairs(folder:GetChildren()) do checkEnemy(e) end
     trackConn(folder.ChildAdded:Connect(checkEnemy))
 end
 
 local sbFolder = Workspace:FindFirstChild("SeaBeasts")
 if sbFolder then watchSeaBeastsFolder(sbFolder) end
-
 local enemiesFolder = Workspace:FindFirstChild("Enemies")
 if enemiesFolder then watchEnemiesFolder(enemiesFolder) end
 
 trackConn(Workspace.ChildAdded:Connect(function(child)
-    if child.Name == "SeaBeasts" then
-        watchSeaBeastsFolder(child)
-    elseif child.Name == "Enemies" then
-        watchEnemiesFolder(child)
-    end
+    if child.Name == "SeaBeasts" then watchSeaBeastsFolder(child)
+    elseif child.Name == "Enemies" then watchEnemiesFolder(child) end
 end))
 
 local function guessRecentKillKind()
@@ -479,14 +650,12 @@ local function guessRecentKillKind()
         end
     end
 
-    if latestRemoved > 0 then
-        return latestKind
-    end
+    if latestRemoved > 0 then return latestKind end
     if hasTS then return "TS" end
     return "SB"
 end
 
--- 5. Kill xong -> đợi cộng đủ thưởng -> tính tiền chính xác rồi mới gửi Discord
+-- 5. Kill xong mới tính tiền + mốc 2M Beli / 4k Fragments
 local lastBeli = getDataValue("Beli")
 local lastFrag = getDataValue("Fragments")
 local lastBeliMilestone = math.floor(lastBeli / BELI_STEP)
@@ -505,7 +674,6 @@ task.spawn(function()
         if dBeli >= 80000 or dFrag >= 100 then
             local baseBeli = lastBeli
             local baseFrag = lastFrag
-
             task.wait(1.2)
             if not active then break end
 
@@ -515,7 +683,7 @@ task.spawn(function()
             dFrag = curFrag - baseFrag
 
             local now = os.clock()
-            if (now - lastKillReport) >= 3 then
+            if (now - lastKillReport) >= 3 and Config.NotifyKill then
                 lastKillReport = now
                 local kind = guessRecentKillKind()
                 if kind == "TS" then
@@ -536,37 +704,25 @@ task.spawn(function()
                     )
                 end
             end
-
-            lastBeli = curBeli
-            lastFrag = curFrag
-        else
-            lastBeli = curBeli
-            lastFrag = curFrag
         end
 
-        -- Mốc 2M Beli & 4k Fragments (KHÔNG tag)
-        local curBeliMilestone = math.floor(curBeli / BELI_STEP)
-        if curBeliMilestone > lastBeliMilestone then
-            lastBeliMilestone = curBeliMilestone
-            local mocM = curBeliMilestone * (BELI_STEP / 1000000)
-            sendWebhook(
-                string.format("💰 Đạt mốc %dM Beli!", mocM),
-                getStatsText(),
-                16766720,
-                false
-            )
-        end
+        lastBeli = curBeli
+        lastFrag = curFrag
 
-        local curFragMilestone = math.floor(curFrag / FRAG_STEP)
-        if curFragMilestone > lastFragMilestone then
-            lastFragMilestone = curFragMilestone
-            local mocK = curFragMilestone * (FRAG_STEP / 1000)
-            sendWebhook(
-                string.format("🟣 Đạt mốc %dk Fragments!", mocK),
-                getStatsText(),
-                10181046,
-                false
-            )
+        if Config.NotifyMilestone then
+            local curBeliMilestone = math.floor(curBeli / BELI_STEP)
+            if curBeliMilestone > lastBeliMilestone then
+                lastBeliMilestone = curBeliMilestone
+                local mocM = curBeliMilestone * (BELI_STEP / 1000000)
+                sendWebhook(string.format("💰 Đạt mốc %dM Beli!", mocM), getStatsText(), 16766720, false)
+            end
+
+            local curFragMilestone = math.floor(curFrag / FRAG_STEP)
+            if curFragMilestone > lastFragMilestone then
+                lastFragMilestone = curFragMilestone
+                local mocK = curFragMilestone * (FRAG_STEP / 1000)
+                sendWebhook(string.format("🟣 Đạt mốc %dk Fragments!", mocK), getStatsText(), 10181046, false)
+            end
         end
     end
 end)
