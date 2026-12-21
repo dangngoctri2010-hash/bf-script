@@ -27,7 +27,6 @@ local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local req = (syn and syn.request) or http_request or request or (http and http.request)
 
 -- Chế độ 3 trạng thái: 0 = TẮT, 1 = NOTI (không tag), 2 = TAG (có tag @tridn0806)
--- Mặc định TỰ BẬT hết khi execute lần đầu
 local Mode = {
     Kill = 1,          -- Hạ SB / TS (mặc định báo thường)
     Island = 2,        -- Đảo sự kiện (mặc định có tag)
@@ -292,7 +291,6 @@ pcall(function()
     closeBtn.TextSize = 15
     Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(1, 0)
 
-    -- Hint nhỏ
     local hint = Instance.new("TextLabel", menu)
     hint.Size = UDim2.new(1, -16, 0, 14)
     hint.Position = UDim2.new(0, 8, 0, 37)
@@ -370,7 +368,6 @@ pcall(function()
         applyModeStyle(btn, badge, Mode[key])
 
         btn.MouseButton1Click:Connect(function()
-            -- Xoay vòng: OFF (0) -> NOTI (1) -> TAG (2) -> OFF (0)
             Mode[key] = (Mode[key] + 1) % 3
             applyModeStyle(btn, badge, Mode[key])
             saveConfig()
@@ -471,7 +468,7 @@ local function notifyOutOfEnergy(reason)
     lastEnergyAlert = now
     inDungeonSession = false
     updateStatus()
-    sendWebhook("⚡ Hết năng lượng Dungeon!", "⚠️ " .. tostring(reason or "Hết năng lượng") .. "\n" .. getStatsText(), 15105570, Mode.DungeonEnergy)
+    sendWebhook("⚡ Hết năng lượng Dungeon!", "⚠️ " .. tostring(reason or "Hết năng lượng đi Dungeon") .. "\n" .. getStatsText(), 15105570, Mode.DungeonEnergy)
 end
 
 local function updateDungeonFloor(floorNum)
@@ -494,11 +491,16 @@ end
 local function parseDungeonText(raw)
     if type(raw) ~= "string" or raw == "" then return end
     local lower = string.lower(raw)
-    if (lower:find("energy") or lower:find("năng lượng") or lower:find("stamina") or lower:find("no dungeon"))
-        and (lower:find("0") or lower:find("hết") or lower:find("not enough") or lower:find("empty") or lower:find("limit")) then
+
+    -- Chỉ bắt năng lượng / vé đi Dungeon (tránh nhầm Energy/Stamina nhân vật)
+    local isDungeonCtx = lower:find("dungeon") or lower:find("raid") or lower:find("hầm ngục") or lower:find("vé") or lower:find("ticket") or lower:find("key")
+    local isOutOf = lower:find("0/") or lower:find("= 0") or lower:find("hết") or lower:find("not enough") or lower:find("no ") or lower:find("empty") or lower:find("limit") or lower:find("out of")
+
+    if isDungeonCtx and (lower:find("energy") or lower:find("năng lượng") or lower:find("ticket") or lower:find("vé") or lower:find("charge") or lower:find("lượt")) and isOutOf then
         notifyOutOfEnergy(raw)
         return
     end
+
     local f = raw:match("[Ff]loor%s*[:#%-]?%s*(%d+)") or raw:match("[Mm]àn%s*[:#%-]?%s*(%d+)") or raw:match("[Ss]tage%s*[:#%-]?%s*(%d+)") or raw:match("[Ww]ave%s*[:#%-]?%s*(%d+)")
     if f then updateDungeonFloor(tonumber(f)) end
 end
@@ -524,7 +526,7 @@ local function scanAttrContainer(container)
             local lk = string.lower(tostring(k))
             if lk:find("floor") or lk:find("dungeon") or lk:find("stage") or lk:find("wave") then
                 if type(v) == "number" and v > 0 then updateDungeonFloor(v) end
-            elseif lk:find("energy") or lk:find("stamina") or lk:find("ticket") then
+            elseif (lk:find("dungeon") or lk:find("raid")) and (lk:find("energy") or lk:find("ticket") or lk:find("charge") or lk:find("count")) then
                 if type(v) == "number" and v <= 0 then notifyOutOfEnergy(tostring(k) .. " = 0") end
             end
         end
