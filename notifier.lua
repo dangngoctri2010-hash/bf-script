@@ -5,12 +5,13 @@ if getgenv().BF_Notifier_Cleanup then
 end
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
-local USER_ID = "1319559771761672304" -- Tag @tridn0806
+local USER_ID = "1319559771761672304" -- Tag cá nhân @tridn0806
 local BELI_STEP = 2000000             -- Mốc 2,000,000 Beli (2M)
 local FRAG_STEP = 4000                -- Mốc 4,000 Fragments (4k)
 
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
@@ -38,6 +39,7 @@ local spawnedFruitCooldown = {}
 local islandCooldown = {}
 local lastKillReport = 0
 local activeEntities = {}
+local sentDisconnect = false
 
 local function getDataValue(name)
     local d = player:FindFirstChild("Data")
@@ -120,6 +122,38 @@ sendWebhook(
     5763719,
     false
 )
+
+-- 0. Báo văng game / mất kết nối / bị Kick (CÓ TAG)
+local function notifyDisconnect(reason)
+    if not active or sentDisconnect then return end
+    sentDisconnect = true
+    local detail = (reason and reason ~= "") and reason or "Mất kết nối máy chủ hoặc bị Kick"
+    sendWebhook(
+        "🔴 Văng game / Mất kết nối!",
+        "⚠️ Lý do: **" .. tostring(detail) .. "**\n" .. getStatsText(),
+        15158332,
+        true
+    )
+end
+
+trackConn(GuiService.ErrorMessageChanged:Connect(function(msg)
+    if msg and msg ~= "" then
+        notifyDisconnect(msg)
+    end
+end))
+
+pcall(function()
+    local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
+    local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+    if overlay then
+        trackConn(overlay.ChildAdded:Connect(function(child)
+            if child.Name == "ErrorPrompt" then
+                local msg = GuiService:GetErrorMessage()
+                notifyDisconnect(msg ~= "" and msg or "Hiện bảng lỗi ngắt kết nối (ErrorPrompt)")
+            end
+        end))
+    end
+end)
 
 -- Lệnh chat check nhanh / tắt nhanh: !check, /check, !off, /off
 trackConn(player.Chatted:Connect(function(msg)
@@ -254,30 +288,48 @@ if worldOrigin then
     end
 end
 
--- 2. Trái random / nhận được trái mới (CÓ TAG + bắt nhanh)
+-- 2. Trái random / nhận được trái mới / dư trong người (CÓ TAG + bắt nhanh)
 local function isFruitName(name)
     local lower = string.lower(tostring(name))
     return string.find(lower, "fruit") ~= nil or string.find(lower, "trái") ~= nil
 end
 
+local function notifyFruitInInventory(item, isInitialScan)
+    if not active or not item or not item:IsA("Tool") or not isFruitName(item.Name) then return end
+    local now = os.clock()
+    -- Chống spam cùng 1 trái trong vòng 60 giây (nếu nó vẫn nằm trong người do dư)
+    if (now - (fruitCooldown[item.Name] or 0)) < 60 then return end
+    fruitCooldown[item.Name] = now
+
+    local title = isInitialScan and "🍎 Đang có Trái Ác Quỷ trong người (dư / chưa cất)!" or "🍎 Random / Nhận được Trái Ác Quỷ!"
+    local note = isInitialScan and "📦 Trạng thái: **Đang nằm trong người / Backpack**\n" or "📦 Trạng thái: **Vừa vào người / Random dư**\n"
+    sendWebhook(
+        title,
+        string.format("🎉 Trái: **%s**\n%s%s", item.Name, note, getStatsText()),
+        15844367,
+        true
+    )
+end
+
+local function scanExistingFruits(container)
+    if not container then return end
+    for _, item in ipairs(container:GetChildren()) do
+        if item:IsA("Tool") and isFruitName(item.Name) then
+            notifyFruitInInventory(item, true)
+        end
+    end
+end
+
 local function watchFruitContainer(container)
     if not container then return end
+    scanExistingFruits(container)
     trackConn(container.ChildAdded:Connect(function(item)
-        if not active or not item:IsA("Tool") or not isFruitName(item.Name) then return end
-        local now = os.clock()
-        if (now - (fruitCooldown[item.Name] or 0)) < 5 then return end
-        fruitCooldown[item.Name] = now
-
-        sendWebhook(
-            "🍎 Random / Nhận được Trái Ác Quỷ!",
-            "🎉 Trái: **" .. item.Name .. "**\n" .. getStatsText(),
-            15844367,
-            true
-        )
+        notifyFruitInInventory(item, false)
     end))
 end
 
-watchFruitContainer(player:WaitForChild("Backpack"))
+local backpack = player:WaitForChild("Backpack")
+watchFruitContainer(backpack)
 if player.Character then watchFruitContainer(player.Character) end
 trackConn(player.CharacterAdded:Connect(function(char)
     task.wait(1)
