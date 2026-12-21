@@ -1,4 +1,4 @@
--- dnt86210 Hub - Blox Fruits Notifier (Clean Full Rewrite)
+-- dnt86210 Hub - 4 Tabs (Sea Event | Dungeon | Fruit | Setting) + Auto Execute + SVV Share Link
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
@@ -8,7 +8,9 @@ local HUB_NAME = "dnt86210"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
 local LOGO_FILE = "dnt86210_logo.jpeg"
-local CONFIG_FILE = "dnt86210_notifier_3tab_cfg.json"
+local CONFIG_FILE = "dnt86210_notifier_4tab_cfg.json"
+local SCRIPT_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/main/notifier.lua"
+local PRIVATE_SERVER_LINK = "https://www.roblox.com/share?code=bf254fc46a994e499efeb0da339eb154&type=Server"
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
 local ROLE_ID = "1584560049454579762"
@@ -43,14 +45,34 @@ local Mode = {
     FruitSpawn = 2,
 }
 
+local THEMES = {
+    { name = "Xanh đậm", bg = Color3.fromRGB(14, 15, 22), btnOff = Color3.fromRGB(28, 30, 42), accent = Color3.fromRGB(55, 110, 225) },
+    { name = "Tím neon", bg = Color3.fromRGB(20, 13, 30), btnOff = Color3.fromRGB(38, 26, 54), accent = Color3.fromRGB(145, 75, 235) },
+    { name = "Ngọc bích", bg = Color3.fromRGB(11, 22, 24), btnOff = Color3.fromRGB(22, 42, 46), accent = Color3.fromRGB(24, 175, 155) },
+    { name = "Đỏ rượu", bg = Color3.fromRGB(26, 13, 17), btnOff = Color3.fromRGB(48, 24, 31), accent = Color3.fromRGB(215, 65, 85) },
+}
+
+local SCALES = { 0.85, 1.0, 1.15 }
+
+local Settings = {
+    autoExecute = true,
+    themeIdx = 1,
+    scaleIdx = 2,
+}
+
 pcall(function()
     if isfile and readfile and isfile(CONFIG_FILE) then
         local decoded = HttpService:JSONDecode(readfile(CONFIG_FILE))
         if type(decoded) == "table" then
-            for k, v in pairs(decoded) do
-                if Mode[k] ~= nil and (v == 0 or v == 1 or v == 2) then
-                    Mode[k] = v
+            if type(decoded.mode) == "table" then
+                for k, v in pairs(decoded.mode) do
+                    if Mode[k] ~= nil and (v == 0 or v == 1 or v == 2) then Mode[k] = v end
                 end
+            end
+            if type(decoded.settings) == "table" then
+                if type(decoded.settings.autoExecute) == "boolean" then Settings.autoExecute = decoded.settings.autoExecute end
+                if type(decoded.settings.themeIdx) == "number" and THEMES[decoded.settings.themeIdx] then Settings.themeIdx = decoded.settings.themeIdx end
+                if type(decoded.settings.scaleIdx) == "number" and SCALES[decoded.settings.scaleIdx] then Settings.scaleIdx = decoded.settings.scaleIdx end
             end
         end
     end
@@ -59,28 +81,34 @@ end)
 local function saveConfig()
     if not writefile then return end
     pcall(function()
-        writefile(CONFIG_FILE, HttpService:JSONEncode(Mode))
+        writefile(CONFIG_FILE, HttpService:JSONEncode({ mode = Mode, settings = Settings }))
     end)
 end
 
-pcall(function()
-    local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
-    if qot and not getgenv().BF_Notifier_QOT then
-        getgenv().BF_Notifier_QOT = true
-        qot([[
-            if not game:IsLoaded() then game.Loaded:Wait() end
-            task.wait(4)
-            pcall(function()
-                loadstring(game:HttpGet("https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/main/notifier.lua?v=" .. tostring(os.time())))()
-            end)
-        ]])
-    end
-end)
+local function setupQueueOnTeleport()
+    if not Settings.autoExecute then return end
+    pcall(function()
+        local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
+        if qot and not getgenv().BF_Notifier_QOT then
+            getgenv().BF_Notifier_QOT = true
+            local payload = string.format([[
+                if not game:IsLoaded() then game.Loaded:Wait() end
+                task.wait(4)
+                pcall(function()
+                    loadstring(game:HttpGet("%s?v=" .. tostring(os.time())))()
+                end)
+            ]], SCRIPT_URL)
+            qot(payload)
+        end
+    end)
+end
+setupQueueOnTeleport()
 
 local active = true
 local connections = {}
 local guiRef = nil
 local statusLblRef = nil
+local applyVisualsRef = nil
 local sbCount, tsCount = 0, 0
 local dungeonCount, currentFloor = 0, 0
 local nightCount = 0
@@ -160,6 +188,14 @@ local function sendWebhook(title, desc, color, modeVal)
     end)
 end
 
+local function copyToClipboard(txt)
+    local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
+    if clip then
+        return pcall(clip, txt)
+    end
+    return false
+end
+
 pcall(function()
     local t = Lighting.ClockTime
     if t >= 18 or t < 6 then
@@ -208,7 +244,7 @@ local function makeRainbowSeq()
     })
 end
 
--- UI 3 tab ngang + viền RGB
+-- UI 4 tab ngang (Sea Event | Dungeon | Fruit | Setting) + viền RGB
 pcall(function()
     local parent = (gethui and gethui()) or CoreGui
     local old = parent:FindFirstChild("dnt86210_HubGui")
@@ -233,6 +269,7 @@ pcall(function()
     logoBtn.Draggable = true
     logoBtn.Parent = gui
     Instance.new("UICorner", logoBtn).CornerRadius = UDim.new(1, 0)
+    local logoScale = Instance.new("UIScale", logoBtn)
 
     local logoStroke = Instance.new("UIStroke", logoBtn)
     logoStroke.Thickness = 2.4
@@ -253,7 +290,7 @@ pcall(function()
     end
 
     local menu = Instance.new("Frame")
-    menu.Size = UDim2.new(0, 410, 0, 218)
+    menu.Size = UDim2.new(0, 460, 0, 224)
     menu.Position = UDim2.new(0.09, 0, 0.20, 0)
     menu.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
     menu.BorderSizePixel = 0
@@ -263,6 +300,7 @@ pcall(function()
     menu.ClipsDescendants = true
     menu.Parent = gui
     Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 12)
+    local menuScale = Instance.new("UIScale", menu)
 
     local menuStroke = Instance.new("UIStroke", menu)
     menuStroke.Thickness = 2
@@ -284,7 +322,7 @@ pcall(function()
     topBar.BackgroundTransparency = 1
 
     local title = Instance.new("TextLabel", topBar)
-    title.Size = UDim2.new(0, 96, 1, 0)
+    title.Size = UDim2.new(0, 88, 1, 0)
     title.BackgroundTransparency = 1
     title.Text = HUB_NAME
     title.TextColor3 = Color3.new(1, 1, 1)
@@ -293,8 +331,8 @@ pcall(function()
     title.TextXAlignment = Enum.TextXAlignment.Left
 
     local tabBar = Instance.new("Frame", topBar)
-    tabBar.Size = UDim2.new(0, 260, 0, 26)
-    tabBar.Position = UDim2.new(0, 102, 0.5, -13)
+    tabBar.Size = UDim2.new(0, 326, 0, 26)
+    tabBar.Position = UDim2.new(0, 94, 0.5, -13)
     tabBar.BackgroundTransparency = 1
 
     local closeBtn = Instance.new("TextButton", topBar)
@@ -336,10 +374,13 @@ pcall(function()
     local pageSea = createPage("Sea")
     local pageDungeon = createPage("Dungeon")
     local pageFruit = createPage("Fruit")
+    local pageSetting = createPage("Setting")
 
+    local triUpdaters = {}
     local function applyModeStyle(btn, badge, m)
+        local th = THEMES[Settings.themeIdx] or THEMES[1]
         if m == 0 then
-            btn.BackgroundColor3 = Color3.fromRGB(28, 30, 42)
+            btn.BackgroundColor3 = th.btnOff
             badge.BackgroundColor3 = Color3.fromRGB(65, 68, 86)
             badge.Text = "OFF"
         elseif m == 1 then
@@ -380,6 +421,8 @@ pcall(function()
         Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
 
         applyModeStyle(btn, badge, Mode[key])
+        table.insert(triUpdaters, function() applyModeStyle(btn, badge, Mode[key]) end)
+
         btn.MouseButton1Click:Connect(function()
             Mode[key] = (Mode[key] + 1) % 3
             applyModeStyle(btn, badge, Mode[key])
@@ -397,6 +440,97 @@ pcall(function()
 
     makeTriBtn(pageFruit, "🍎 Trái dư / random", "FruitHeld", 1)
     makeTriBtn(pageFruit, "🌳 Trái spawn map", "FruitSpawn", 2)
+
+    -- Tab 4: Setting
+    local function makeActionBtn(parent, labelText, initVal, order, onClick)
+        local btn = Instance.new("TextButton", parent)
+        btn.LayoutOrder = order
+        btn.AutoButtonColor = false
+        btn.Text = ""
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+
+        local lbl = Instance.new("TextLabel", btn)
+        lbl.Size = UDim2.new(1, -86, 1, 0)
+        lbl.Position = UDim2.new(0, 8, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = labelText
+        lbl.TextColor3 = Color3.fromRGB(240, 243, 255)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 9
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+        local valLbl = Instance.new("TextLabel", btn)
+        valLbl.Size = UDim2.new(0, 74, 0, 22)
+        valLbl.Position = UDim2.new(1, -80, 0.5, -11)
+        valLbl.BackgroundColor3 = Color3.fromRGB(48, 112, 235)
+        valLbl.Text = initVal
+        valLbl.TextColor3 = Color3.new(1, 1, 1)
+        valLbl.Font = Enum.Font.GothamBlack
+        valLbl.TextSize = 9
+        Instance.new("UICorner", valLbl).CornerRadius = UDim.new(0, 6)
+
+        btn.MouseButton1Click:Connect(function() onClick(btn, valLbl) end)
+        return btn, valLbl
+    end
+
+    local _, autoValLbl = makeActionBtn(pageSetting, "🔁 Auto Execute Rejoin", Settings.autoExecute and "BẬT" or "TẮT", 1, function(_, valLbl)
+        Settings.autoExecute = not Settings.autoExecute
+        valLbl.Text = Settings.autoExecute and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.autoExecute and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(115, 50, 58)
+        if Settings.autoExecute then
+            getgenv().BF_Notifier_QOT = nil
+            setupQueueOnTeleport()
+        else
+            getgenv().BF_Notifier_QOT = nil
+        end
+        saveConfig()
+    end)
+
+    local _, themeValLbl = makeActionBtn(pageSetting, "🎨 Màu giao diện", (THEMES[Settings.themeIdx] or THEMES[1]).name, 2, function(_, valLbl)
+        Settings.themeIdx = (Settings.themeIdx % #THEMES) + 1
+        local th = THEMES[Settings.themeIdx]
+        valLbl.Text = th.name
+        if applyVisualsRef then applyVisualsRef() end
+        saveConfig()
+    end)
+
+    local _, scaleValLbl = makeActionBtn(pageSetting, "🔍 Độ to / nhỏ UI", string.format("%.0f%%", (SCALES[Settings.scaleIdx] or 1) * 100), 3, function(_, valLbl)
+        Settings.scaleIdx = (Settings.scaleIdx % #SCALES) + 1
+        local sc = SCALES[Settings.scaleIdx]
+        valLbl.Text = string.format("%.0f%%", sc * 100)
+        if applyVisualsRef then applyVisualsRef() end
+        saveConfig()
+    end)
+
+    local _, svvValLbl = makeActionBtn(pageSetting, "🔗 Rejoin SVV (Copy Link)", "COPY", 4, function(_, valLbl)
+        local ok = copyToClipboard(PRIVATE_SERVER_LINK)
+        valLbl.Text = ok and "ĐÃ COPY" or "LỖI CLIP"
+        valLbl.BackgroundColor3 = ok and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(185, 65, 55)
+        sendWebhook("🔗 Rejoin Private Server", "Link SVV: " .. PRIVATE_SERVER_LINK .. "\n" .. getStatsText(), 3447003, 1)
+        task.delay(1.8, function()
+            if active and valLbl.Parent then
+                valLbl.Text = "COPY"
+                valLbl.BackgroundColor3 = Color3.fromRGB(48, 112, 235)
+            end
+        end)
+    end)
+
+    local activeTabName = "Sea"
+    local function applyVisuals()
+        local th = THEMES[Settings.themeIdx] or THEMES[1]
+        local sc = SCALES[Settings.scaleIdx] or 1
+        menu.BackgroundColor3 = th.bg
+        menuScale.Scale = sc
+        logoScale.Scale = sc
+        autoValLbl.BackgroundColor3 = Settings.autoExecute and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(115, 50, 58)
+        themeValLbl.BackgroundColor3 = th.accent
+        for k, b in pairs(tabBtns) do
+            b.BackgroundColor3 = (k == activeTabName) and th.accent or th.btnOff
+        end
+        for _, fn in ipairs(triUpdaters) do fn() end
+    end
+    applyVisualsRef = applyVisuals
 
     local footer = Instance.new("Frame", menu)
     footer.Size = UDim2.new(1, -14, 0, 32)
@@ -435,20 +569,24 @@ pcall(function()
     Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 8)
 
     local function selectTab(name)
+        activeTabName = name
         for k, p in pairs(pages) do p.Visible = (k == name) end
-        for k, b in pairs(tabBtns) do
-            b.BackgroundColor3 = (k == name) and Color3.fromRGB(55, 110, 225) or Color3.fromRGB(28, 30, 44)
-        end
+        applyVisuals()
     end
 
-    for _, t in ipairs({ { "Sea", "Sea Event", 0 }, { "Dungeon", "Dungeon", 88 }, { "Fruit", "Fruit", 176 } }) do
+    for _, t in ipairs({
+        { "Sea", "Sea Event", 0 },
+        { "Dungeon", "Dungeon", 82 },
+        { "Fruit", "Fruit", 164 },
+        { "Setting", "Setting", 246 },
+    }) do
         local b = Instance.new("TextButton", tabBar)
-        b.Size = UDim2.new(0, 82, 1, 0)
+        b.Size = UDim2.new(0, 76, 1, 0)
         b.Position = UDim2.new(0, t[3], 0, 0)
         b.Text = t[2]
         b.TextColor3 = Color3.new(1, 1, 1)
         b.Font = Enum.Font.GothamBold
-        b.TextSize = 11
+        b.TextSize = 10
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
         tabBtns[t[1]] = b
         b.MouseButton1Click:Connect(function() selectTab(t[1]) end)
