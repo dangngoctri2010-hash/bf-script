@@ -1,8 +1,10 @@
+-- dnt86210 Hub - Blox Fruits Notifier (Full clean build)
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
 end
 
+-- Auto chạy lại khi Rejoin / Hop Server
 local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
 if qot and not getgenv().BF_Notifier_QOT then
     getgenv().BF_Notifier_QOT = true
@@ -25,10 +27,12 @@ end
 
 local HUB_NAME = "dnt86210"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
+local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
+local LOGO_FILE = "dnt86210_logo.jpeg"
 local CONFIG_FILE = "dnt86210_notifier_cfg.json"
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
-local USER_ID = "1319559771761672304"
+local USER_ID = "1319559771761672304" -- @tridn0806
 local BELI_STEP = 2000000
 local FRAG_STEP = 4000
 
@@ -172,6 +176,33 @@ local function getStatsText()
     )
 end
 
+local function applyLogo(imageButton, fallbackAssetId, httpReq)
+    local customAsset = getcustomasset or getsynasset
+    if customAsset and writefile and httpReq then
+        local ok = pcall(function()
+            local res = httpReq({ Url = LOGO_URL, Method = "GET" })
+            local body = res and (res.Body or res.body)
+            if body and #body > 0 then
+                writefile(LOGO_FILE, body)
+                imageButton.Image = customAsset(LOGO_FILE)
+            end
+        end)
+        if ok and imageButton.Image ~= "" then
+            imageButton.ScaleType = Enum.ScaleType.Crop
+            return true
+        end
+    end
+
+    if fallbackAssetId and fallbackAssetId ~= "" then
+        imageButton.Image = fallbackAssetId
+        imageButton.ScaleType = Enum.ScaleType.Crop
+        return true
+    end
+
+    return false
+end
+
+-- UI: Logo dnt86210 + Menu checkbox
 pcall(function()
     local guiParent = (gethui and gethui()) or CoreGui
     local oldGui = guiParent:FindFirstChild("dnt86210_HubGui")
@@ -213,10 +244,8 @@ pcall(function()
     logoStroke.Thickness = 2
     logoStroke.Parent = logoBtn
 
-    if LOGO_IMAGE_ID ~= "" then
-        logoBtn.Image = LOGO_IMAGE_ID
-        logoBtn.ScaleType = Enum.ScaleType.Crop
-    else
+    local hasLogo = applyLogo(logoBtn, LOGO_IMAGE_ID, req)
+    if not hasLogo then
         local badge = Instance.new("TextLabel")
         badge.Size = UDim2.new(1, 0, 1, 0)
         badge.BackgroundTransparency = 1
@@ -403,6 +432,7 @@ trackConn(player.Chatted:Connect(function(msg)
     end
 end))
 
+-- 0. Văng game / mất kết nối
 local function notifyDisconnect(reason)
     if not active or sentDisconnect or not Config.NotifyDisconnect then return end
     sentDisconnect = true
@@ -432,6 +462,7 @@ pcall(function()
     end
 end)
 
+-- 1. Đảo sự kiện spawn
 local function checkIslandObject(obj, isInitialScan)
     if not active or not obj or not Config.NotifyIsland then return end
     local key = string.lower(obj.Name)
@@ -468,6 +499,7 @@ if worldOrigin then
     end
 end
 
+-- 2. Trái random / dư trong người (mỗi trái chỉ báo 1 lần cho tới khi rời khỏi người)
 local function isFruitName(name)
     local lower = string.lower(tostring(name))
     return string.find(lower, "fruit") ~= nil or string.find(lower, "trái") ~= nil
@@ -533,6 +565,7 @@ trackConn(player.CharacterAdded:Connect(function(char)
     watchFruitContainer(char)
 end))
 
+-- 3. Trái spawn trên map
 local function checkSpawnedFruit(obj, isInitialScan)
     if not active or not Config.NotifyFruitSpawn or not obj then return end
     if not (obj:IsA("Tool") or obj:IsA("Model")) then return end
@@ -557,6 +590,7 @@ trackConn(Workspace.ChildAdded:Connect(function(child)
     checkSpawnedFruit(child, false)
 end))
 
+-- 4. Theo dõi SB / TS
 local function registerEntity(model, kind)
     if not model then return end
     activeEntities[model] = { kind = kind, seenAt = os.clock() }
@@ -620,6 +654,7 @@ local function guessRecentKillKind()
     return "SB"
 end
 
+-- 5. Kill xong mới tính tiền + mốc 2M Beli / 4k Fragments
 local lastBeli = getDataValue("Beli")
 local lastFrag = getDataValue("Fragments")
 local lastBeliMilestone = math.floor(lastBeli / BELI_STEP)
