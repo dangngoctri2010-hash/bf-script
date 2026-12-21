@@ -24,7 +24,7 @@ if qot and not getgenv().BF_Notifier_QOT then
 end
 
 local HUB_NAME = "dnt86210"
-local LOGO_IMAGE_ID = "rbxassetid://92620665681904"
+local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local CONFIG_FILE = "dnt86210_notifier_cfg.json"
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
