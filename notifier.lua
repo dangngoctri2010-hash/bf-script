@@ -1,4 +1,4 @@
--- dnt86210 Hub - Debug-safe build (không để 1 lỗi làm chết toàn bộ script)
+-- dnt86210 Hub - Blox Fruits Notifier + Dungeon Tracker (Full build)
 if getgenv().BF_Notifier_Cleanup then
     pcall(getgenv().BF_Notifier_Cleanup)
     getgenv().BF_Notifier_Cleanup = nil
@@ -11,7 +11,7 @@ local LOGO_FILE = "dnt86210_logo.jpeg"
 local CONFIG_FILE = "dnt86210_notifier_cfg.json"
 
 local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJNUj-2TpLHudY0DZ_M2GCDrJoQ_euViUB9I3Qrt6ed4y4va3rzsDfjMan3TwiNt"
-local USER_ID = "1319559771761672304"
+local USER_ID = "1319559771761672304" -- @tridn0806
 local BELI_STEP = 2000000
 local FRAG_STEP = 4000
 
@@ -20,6 +20,7 @@ local CoreGui = game:GetService("CoreGui")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local req = (syn and syn.request) or http_request or request or (http and http.request)
@@ -32,10 +33,12 @@ local Config = {
     NotifyFruitSpawn = true,
     NotifyKill = true,
     NotifyMilestone = true,
+    NotifyDungeon = true,
     PingDisconnect = true,
     PingIsland = true,
     PingFruitHeld = true,
     PingFruitSpawn = true,
+    PingDungeonEnergy = true,
 }
 
 pcall(function()
@@ -58,7 +61,7 @@ local function saveConfig()
     end)
 end
 
--- Đăng ký queue_on_teleport SAU khi đã có biến cấu hình (tránh chạy sớm lúc chưa load xong)
+-- Auto chạy lại khi Rejoin / Hop Server (đặt sau Config)
 pcall(function()
     local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
     if qot and not getgenv().BF_Notifier_QOT then
@@ -77,9 +80,13 @@ local active = true
 local connections = {}
 local guiRef = nil
 local sbCount, tsCount = 0, 0
+local dungeonCount = 0
+local currentFloor = 0
+local inDungeonSession = false
 local notifiedHeldFruits, spawnedFruitCooldown, islandCooldown = {}, {}, {}
 local activeEntities = {}
 local lastKillReport = 0
+local lastEnergyAlert = 0
 local sentDisconnect = false
 
 local function trackConn(conn)
@@ -134,9 +141,10 @@ local function sendWebhook(title, desc, color, ping)
 end
 
 local function getStatsText()
+    local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
     return string.format(
-        "👤 Nhân vật: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🌊 SB: **%d** | 🦈 TS: **%d**",
-        player.Name, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), sbCount, tsCount
+        "👤 Nhân vật: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 SB: **%d** | 🦈 TS: **%d**",
+        player.Name, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
     )
 end
 
@@ -167,7 +175,7 @@ local function applyLogo(btn)
     return false
 end
 
--- Tạo UI trước, tách riêng để lỗi ảnh không làm mất menu
+-- UI: Logo dnt86210 + Menu checkbox
 local uiOk, uiErr = pcall(function()
     local parent = (gethui and gethui()) or CoreGui
     local old = parent:FindFirstChild("dnt86210_HubGui")
@@ -206,8 +214,8 @@ local uiOk, uiErr = pcall(function()
     end
 
     local menu = Instance.new("Frame")
-    menu.Size = UDim2.new(0, 265, 0, 345)
-    menu.Position = UDim2.new(0.03, 64, 0.20, 0)
+    menu.Size = UDim2.new(0, 270, 0, 385)
+    menu.Position = UDim2.new(0.03, 64, 0.18, 0)
     menu.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
     menu.Visible = false
     menu.Active = true
@@ -276,11 +284,13 @@ local uiOk, uiErr = pcall(function()
 
     addBox("Báo khi script chạy", "NotifyStart")
     addBox("Báo văng game", "NotifyDisconnect")
+    addBox("Báo màn Dungeon (không tag)", "NotifyDungeon")
     addBox("Báo đảo sự kiện", "NotifyIsland")
     addBox("Báo trái dư / random", "NotifyFruitHeld")
     addBox("Báo trái spawn map", "NotifyFruitSpawn")
     addBox("Báo hạ SB / TS", "NotifyKill")
     addBox("Báo mốc 2M / 4k", "NotifyMilestone")
+    addBox("Tag khi hết năng lượng Dungeon", "PingDungeonEnergy")
     addBox("Tag khi văng game", "PingDisconnect")
     addBox("Tag khi ra đảo", "PingIsland")
     addBox("Tag khi có trái dư", "PingFruitHeld")
@@ -319,6 +329,106 @@ if not uiOk then warn("[dnt86210] UI lỗi:", uiErr) end
 if Config.NotifyStart then
     sendWebhook("🟢 Script đã chạy! (" .. HUB_NAME .. ")", getStatsText(), 5763719, false)
 end
+
+-- Dungeon tracker: báo màn liên tục (KHÔNG tag), hết năng lượng báo (CÓ tag nếu bật)
+local function notifyOutOfEnergy(reason)
+    if not active then return end
+    local now = os.clock()
+    if (now - lastEnergyAlert) < 60 then return end
+    lastEnergyAlert = now
+    inDungeonSession = false
+    sendWebhook(
+        "⚡ Hết năng lượng Dungeon!",
+        "⚠️ " .. tostring(reason or "Không đủ năng lượng để vào / tiếp tục Dungeon") .. "\n" .. getStatsText(),
+        15105570,
+        Config.PingDungeonEnergy
+    )
+end
+
+local function updateDungeonFloor(floorNum)
+    floorNum = tonumber(floorNum) or 0
+    if floorNum <= 0 then return end
+
+    if floorNum == 1 and (not inDungeonSession or currentFloor > 1) then
+        dungeonCount += 1
+        inDungeonSession = true
+    elseif not inDungeonSession then
+        dungeonCount += 1
+        inDungeonSession = true
+    end
+
+    if floorNum ~= currentFloor then
+        currentFloor = floorNum
+        if Config.NotifyDungeon then
+            sendWebhook(
+                string.format("🏰 Dungeon #%d • Màn %d", dungeonCount, currentFloor),
+                getStatsText(),
+                3447003,
+                false
+            )
+        end
+    end
+end
+
+local function parseDungeonText(raw)
+    if type(raw) ~= "string" or raw == "" then return end
+    local lower = string.lower(raw)
+
+    if lower:find("energy") or lower:find("năng lượng") or lower:find("stamina") or lower:find("no dungeon") or lower:find("out of") then
+        if lower:find("0") or lower:find("hết") or lower:find("not enough") or lower:find("empty") or lower:find("no ") or lower:find("limit") then
+            notifyOutOfEnergy(raw)
+            return
+        end
+    end
+
+    local f = raw:match("[Ff]loor%s*[:#%-]?%s*(%d+)")
+        or raw:match("[Mm]àn%s*[:#%-]?%s*(%d+)")
+        or raw:match("[Ss]tage%s*[:#%-]?%s*(%d+)")
+        or raw:match("[Ww]ave%s*[:#%-]?%s*(%d+)")
+    if f then
+        updateDungeonFloor(tonumber(f))
+    end
+end
+
+local function watchTextObject(obj)
+    if not obj or not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
+    pcall(function() parseDungeonText(obj.Text) end)
+    trackConn(obj:GetPropertyChangedSignal("Text"):Connect(function()
+        if not active then return end
+        parseDungeonText(obj.Text)
+    end))
+end
+
+task.spawn(function()
+    local pg = player:WaitForChild("PlayerGui", 15)
+    if not pg or not active then return end
+    for _, v in ipairs(pg:GetDescendants()) do watchTextObject(v) end
+    trackConn(pg.DescendantAdded:Connect(watchTextObject))
+end)
+
+-- Theo dõi attribute / Value liên quan Floor & Energy
+local function scanAttrContainer(container)
+    if not container then return end
+    local function checkAttrs()
+        if not active then return end
+        for k, v in pairs(container:GetAttributes()) do
+            local lk = string.lower(tostring(k))
+            if lk:find("floor") or lk:find("dungeon") or lk:find("stage") or lk:find("wave") then
+                if type(v) == "number" and v > 0 then updateDungeonFloor(v) end
+            elseif lk:find("energy") or lk:find("stamina") or lk:find("ticket") then
+                if type(v) == "number" and v <= 0 then
+                    notifyOutOfEnergy(tostring(k) .. " = 0")
+                end
+            end
+        end
+    end
+    checkAttrs()
+    trackConn(container.AttributeChanged:Connect(checkAttrs))
+end
+
+scanAttrContainer(player)
+pcall(function() scanAttrContainer(Workspace) end)
+pcall(function() scanAttrContainer(ReplicatedStorage) end)
 
 -- Văng game
 trackConn(GuiService.ErrorMessageChanged:Connect(function(msg)
