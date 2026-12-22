@@ -1502,14 +1502,15 @@ task.spawn(function()
     end
 end)
 
--- Sea Beast & Terrorshark
+-- Sea Beast & Terrorshark (nhận diện chuẩn xác TS kể cả khi đi cùng SB)
 local function classifyEnemy(folderName, m)
     if not m or not m:IsA("Model") then return nil end
-    local n = string.lower(tostring(m.Name))
-    if n:find("terror") then
+    local n = string.lower(tostring(m.Name)):gsub("[%s_%-]", "")
+    -- Kiểm tra Terrorshark trước vì tên đặc trưng hơn
+    if n:find("terrorshark") or n:find("terror") then
         return "TS"
     end
-    if folderName == "SeaBeasts" or n:find("seabeast") or n:find("sea beast") then
+    if folderName == "SeaBeasts" or n:find("seabeast") then
         return "SB"
     end
     return nil
@@ -1595,52 +1596,7 @@ task.spawn(function()
                 dFrag = curFrag - f0
                 now = os.clock()
 
-                if (now - lastKillReport) >= 2.5 then
-                    local chosenInfo, bestTime = nil, 0
-                    for _, info in pairs(activeEntities) do
-                        if not info.counted and info.removedAt and (now - info.removedAt) <= 18 then
-                            if info.removedAt >= bestTime then
-                                bestTime = info.removedAt
-                                chosenInfo = info
-                            end
-                        end
-                    end
-                    if not chosenInfo and dBeli >= 35000 then
-                        for _, info in pairs(activeEntities) do
-                            if not info.counted and (now - info.seenAt) <= 12 then
-                                if info.seenAt >= bestTime then
-                                    bestTime = info.seenAt
-                                    chosenInfo = info
-                                end
-                            end
-                        end
-                    end
-
-                    if chosenInfo then
-                        chosenInfo.counted = true
-                        lastKillReport = now
-                        if chosenInfo.kind == "TS" then
-                            tsCount = tsCount + 1
-                            updateStatus()
-                            sendWebhook(
-                                string.format("🦈 Hạ Terrorshark (#%d)", tsCount),
-                                string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()),
-                                15105570,
-                                Mode.Kill
-                            )
-                        else
-                            sbCount = sbCount + 1
-                            updateStatus()
-                            sendWebhook(
-                                string.format("🌊 Hạ Sea Beast (#%d)", sbCount),
-                                string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()),
-                                3066993,
-                                Mode.Kill
-                            )
-                        end
-                    end
-                end
-            end
+                
 
             lastBeli, lastFrag = curBeli, curFrag
 
