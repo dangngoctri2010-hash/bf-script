@@ -1,4 +1,4 @@
--- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Spawned Fruit (Full Version)
+-- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband Auto Reset
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -47,6 +47,7 @@ local Mode = {
     Island = 2,
     Milestone = 1,
     Disconnect = 2,
+    Reset = 2,
     DungeonFloor = 1,
     DungeonEnergy = 2,
     FruitHeld = 2,
@@ -61,7 +62,7 @@ local THEMES = {
 }
 
 local SCALES = { 0.75, 0.85, 1.0, 1.15 }
-local GRAB_SPEEDS = { 160, 220, 300 } -- studs/giây (an toàn -> nhanh)
+local GRAB_SPEEDS = { 160, 220, 300 }
 
 local Settings = {
     autoExecute = true,
@@ -69,6 +70,7 @@ local Settings = {
     scaleIdx = 3,
     autoGrabFruit = false,
     grabSpeedIdx = 2,
+    antiRubberReset = true,
 }
 
 pcall(function()
@@ -83,21 +85,12 @@ pcall(function()
                 end
             end
             if type(decoded.settings) == "table" then
-                if type(decoded.settings.autoExecute) == "boolean" then
-                    Settings.autoExecute = decoded.settings.autoExecute
-                end
-                if type(decoded.settings.themeIdx) == "number" and THEMES[decoded.settings.themeIdx] then
-                    Settings.themeIdx = decoded.settings.themeIdx
-                end
-                if type(decoded.settings.scaleIdx) == "number" and SCALES[decoded.settings.scaleIdx] then
-                    Settings.scaleIdx = decoded.settings.scaleIdx
-                end
-                if type(decoded.settings.autoGrabFruit) == "boolean" then
-                    Settings.autoGrabFruit = decoded.settings.autoGrabFruit
-                end
-                if type(decoded.settings.grabSpeedIdx) == "number" and GRAB_SPEEDS[decoded.settings.grabSpeedIdx] then
-                    Settings.grabSpeedIdx = decoded.settings.grabSpeedIdx
-                end
+                if type(decoded.settings.autoExecute) == "boolean" then Settings.autoExecute = decoded.settings.autoExecute end
+                if type(decoded.settings.themeIdx) == "number" and THEMES[decoded.settings.themeIdx] then Settings.themeIdx = decoded.settings.themeIdx end
+                if type(decoded.settings.scaleIdx) == "number" and SCALES[decoded.settings.scaleIdx] then Settings.scaleIdx = decoded.settings.scaleIdx end
+                if type(decoded.settings.autoGrabFruit) == "boolean" then Settings.autoGrabFruit = decoded.settings.autoGrabFruit end
+                if type(decoded.settings.grabSpeedIdx) == "number" and GRAB_SPEEDS[decoded.settings.grabSpeedIdx] then Settings.grabSpeedIdx = decoded.settings.grabSpeedIdx end
+                if type(decoded.settings.antiRubberReset) == "boolean" then Settings.antiRubberReset = decoded.settings.antiRubberReset end
             end
         end
     end
@@ -110,7 +103,6 @@ local function saveConfig()
     end)
 end
 
--- Chỉ xếp queue_on_teleport 1 lần/phiên; khi hop/rejoin xong sẽ tự đọc CONFIG_FILE để tôn trọng nút BẬT/TẮT
 local function setupQueueOnTeleport()
     pcall(function()
         local qot = (syn and syn.queue_on_teleport)
@@ -174,6 +166,13 @@ local grabBodyVel = nil
 local grabSavedCollide = {}
 local lastGrabbedAt = 0
 
+local posHistory = {}
+local lastRubberReset = 0
+local lastSelfResetAt = 0
+local lastSelfResetDetail = ""
+local lastDeathNotifiedAt = 0
+local resetCount = 0
+
 local lastKillReport = 0
 local lastEnergyAlert = 0
 local lastCheckClick = 0
@@ -234,6 +233,7 @@ local function stopScript()
     active = false
     cleanupGrabState()
     isGrabbingFruit = false
+    table.clear(posHistory)
     for _, c in ipairs(connections) do
         pcall(function() c:Disconnect() end)
     end
@@ -300,14 +300,14 @@ end
 
 -- Chu kỳ trăng 1/8 -> 8/8 (3/8 = Cận Full Moon, 4/8 = FULL MOON)
 local MOON_MAP_8 = {
-    ["9709135895"] = 1, -- 1/8
-    ["9709139597"] = 2, -- 2/8
-    ["9709149052"] = 3, -- 3/8 (Cận Full Moon)
-    ["9709149431"] = 4, -- 4/8 (FULL MOON)
-    ["9709149680"] = 5, -- 5/8
-    ["9709150086"] = 6, -- 6/8
-    ["9709150401"] = 7, -- 7/8
-    ["9709143733"] = 8, -- 8/8
+    ["9709135895"] = 1,
+    ["9709139597"] = 2,
+    ["9709149052"] = 3,
+    ["9709149431"] = 4,
+    ["9709149680"] = 5,
+    ["9709150086"] = 6,
+    ["9709150401"] = 7,
+    ["9709143733"] = 8,
 }
 
 local function getMoonState()
@@ -428,7 +428,6 @@ local function makeRainbowSeq()
     })
 end
 
--- Kéo thả mượt cho cả cảm ứng (VMOS Cloud/Mobile) lẫn chuột, phân biệt rõ kéo và chạm
 local function attachDraggable(obj, onTap)
     local dragging = false
     local moved = false
@@ -536,7 +535,7 @@ pcall(function()
     local menu = Instance.new("Frame")
     menu.Name = "MainMenu"
     menu.AnchorPoint = Vector2.new(0.5, 0.5)
-    menu.Size = UDim2.new(0, 468, 0, 234)
+    menu.Size = UDim2.new(0, 468, 0, 284)
     menu.Position = UDim2.new(0.5, 0, 0.5, 0)
     menu.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
     menu.BorderSizePixel = 0
@@ -730,17 +729,18 @@ pcall(function()
         return btn, valLbl
     end
 
-    -- Tab 1: Sea Event
+    -- Tab 1: Sea Event (thêm nút thông báo Reset nhân vật: OFF / NOTI / TAG)
     makeTriBtn(pageSea, "Hạ Sea Beast / Terrorshark", "Kill", 1)
     makeTriBtn(pageSea, "Đảo sự kiện & Full Moon", "Island", 2)
     makeTriBtn(pageSea, "Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
     makeTriBtn(pageSea, "Văng game", "Disconnect", 4)
+    makeTriBtn(pageSea, "Reset nhân vật (lý do)", "Reset", 5)
 
     -- Tab 2: Dungeon
     makeTriBtn(pageDungeon, "Màn Dungeon", "DungeonFloor", 1)
     makeTriBtn(pageDungeon, "Hết năng lượng Dungeon", "DungeonEnergy", 2)
 
-    -- Tab 3: Fruit (thêm Tự nhặt trái spawn & Tốc độ bay nhặt)
+    -- Tab 3: Fruit
     makeTriBtn(pageFruit, "Trái dư / random", "FruitHeld", 1)
     makeTriBtn(pageFruit, "Trái spawn map", "FruitSpawn", 2)
 
@@ -762,7 +762,7 @@ pcall(function()
     end)
     table.insert(accentBadges, grabSpeedValLbl)
 
-    -- Tab 4: Setting
+    -- Tab 4: Setting (thêm nút BẬT/TẮT Chống giật Auto Reset)
     local _, autoValLbl = makeActionBtn(pageSetting, "Auto Execute Rejoin", Settings.autoExecute and "BẬT" or "TẮT", 1, function(_, valLbl)
         Settings.autoExecute = not Settings.autoExecute
         valLbl.Text = Settings.autoExecute and "BẬT" or "TẮT"
@@ -806,6 +806,16 @@ pcall(function()
         end)
     end)
     table.insert(accentBadges, svvValLbl)
+
+    local _, antiRubberValLbl = makeActionBtn(pageSetting, "Chống giật (Auto Reset)", Settings.antiRubberReset and "BẬT" or "TẮT", 5, function(_, valLbl)
+        Settings.antiRubberReset = not Settings.antiRubberReset
+        valLbl.Text = Settings.antiRubberReset and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        if not Settings.antiRubberReset then
+            table.clear(posHistory)
+        end
+        saveConfig()
+    end)
 
     local footer = Instance.new("Frame", menu)
     footer.Size = UDim2.new(1, -16, 0, 32)
@@ -852,6 +862,7 @@ pcall(function()
         logoScale.Scale = sc
         autoValLbl.BackgroundColor3 = Settings.autoExecute and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         grabValLbl.BackgroundColor3 = Settings.autoGrabFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        antiRubberValLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         for _, b in ipairs(actionBtns) do
             b.BackgroundColor3 = th.btnOff
         end
@@ -1214,7 +1225,7 @@ task.spawn(function()
     end
 end)
 
--- Tiện ích nhận diện trái ác quỷ & kiểm tra spawn
+-- Tiện ích nhận diện trái ác quỷ
 local function isFruitName(name)
     local n = string.lower(tostring(name))
     if n:find("dealer") or n:find("notifier") or n:find("gacha") or n:find("storage") then
@@ -1291,7 +1302,6 @@ local function watchFruits(container)
     watchedContainers[container] = true
     local function onAdd(item)
         if not active or not isFruitTool(item) then return end
-        -- Bỏ qua nếu trái vừa được tự nhặt (tránh gửi trùng 2 tin Discord)
         if isGrabbingFruit or (os.clock() - lastGrabbedAt) < 3 then
             notifiedHeldFruits[item.Name] = true
             return
@@ -1327,7 +1337,7 @@ trackConn(player.CharacterAdded:Connect(function(c)
     watchFruits(player:FindFirstChild("Backpack"))
 end))
 
--- Tự nhặt trái spawn (TweenService an toàn + chống rơi/kẹt tường + kiểm chứng kết quả)
+-- Tự nhặt trái spawn
 local function grabSpawnedFruit(obj)
     if isGrabbingFruit or not active or not Settings.autoGrabFruit then return end
     if not isSpawnedFruitObj(obj) then return end
@@ -1343,13 +1353,11 @@ local function grabSpawnedFruit(obj)
     local beforeFruits = snapshotHeldFruits()
 
     local ok = pcall(function()
-        -- Đứng dậy nếu đang ngồi ghế thuyền để tránh kéo theo cả thuyền
         if hum.Sit then
             hum.Sit = false
             task.wait(0.15)
         end
 
-        -- Giữ nhân vật không bị rơi & tạm xuyên vật cản trong lúc bay tới trái
         local bv = Instance.new("BodyVelocity")
         bv.Name = "dnt86210_FruitBV"
         bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
@@ -1391,7 +1399,6 @@ local function grabSpawnedFruit(obj)
 
         pcall(function() doneConn:Disconnect() end)
 
-        -- Khi đã bay tới nơi và trái vẫn còn trên map -> kích hoạt chạm nhặt
         if finished and active and Settings.autoGrabFruit and obj.Parent == Workspace and handle.Parent and hrp.Parent then
             hrp.CFrame = CFrame.new(handle.Position)
             if firetouchinterest then
@@ -1414,14 +1421,8 @@ local function grabSpawnedFruit(obj)
         lastGrabbedAt = os.clock()
         notifiedHeldFruits[newFruitName] = true
         grabCooldown[obj] = nil
-        sendWebhook(
-            "✅ Đã nhặt trái spawn: **" .. newFruitName .. "**",
-            getStatsText(),
-            5763719,
-            modeUse
-        )
+        sendWebhook("✅ Đã nhặt trái spawn: **" .. newFruitName .. "**", getStatsText(), 5763719, modeUse)
     elseif obj.Parent ~= Workspace and Settings.autoGrabFruit and active then
-        -- Trái biến mất (có thể đã vào túi kịp hoặc người khác nhặt trước)
         task.wait(0.3)
         local lateName = findNewFruitName(beforeFruits)
         if lateName then
@@ -1463,7 +1464,6 @@ local function findNearestSpawnedFruit()
     return nearestObj
 end
 
--- Trái spawn map (báo ngay khi phát hiện)
 trackConn(Workspace.ChildAdded:Connect(function(obj)
     if not active or not obj then return end
     if not (obj:IsA("Tool") or obj:IsA("Model")) then return end
@@ -1484,7 +1484,6 @@ trackConn(Workspace.ChildAdded:Connect(function(obj)
     end)
 end))
 
--- Vòng lặp tự nhặt trái spawn + dọn cooldown cũ
 task.spawn(function()
     while active do
         task.wait(1.0)
@@ -1562,7 +1561,6 @@ trackConn(Workspace.ChildAdded:Connect(function(c)
     end
 end))
 
--- Vòng lặp theo dõi thưởng Sea Beast / Terrorshark + Mốc Beli/Fragments + dọn rác
 task.spawn(function()
     while active do
         task.wait(0.8)
@@ -1656,6 +1654,138 @@ task.spawn(function()
             if fm > lastFM then
                 lastFM = fm
                 sendWebhook(string.format("🟣 Mốc %d Nghìn Fragments!", fm * 4), getStatsText(), 10181046, Mode.Milestone)
+            end
+        end
+    end
+end)
+
+-- ===== MODULE: ANTI-RUBBERBAND + THÔNG BÁO RESET NHÂN VẬT =====
+local ANTI_RUBBER = {
+    windowSec = 5.0,
+    sampleInterval = 0.25,
+    minTotalPath = 180,
+    maxEfficiency = 0.22,
+    minReversals = 5,
+    cooldownSec = 45,
+}
+
+local function doSafeReset(detail)
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+
+    resetCount = resetCount + 1
+    lastRubberReset = os.clock()
+    lastSelfResetAt = lastRubberReset
+    lastSelfResetDetail = detail or "Phát hiện giật vị trí"
+    table.clear(posHistory)
+
+    pcall(function()
+        hum.Health = 0
+    end)
+end
+
+local function bindDeathWatcher(char)
+    if not active or not char then return end
+    local hum = char:WaitForChild("Humanoid", 10)
+    if not hum then return end
+
+    trackConn(hum.Died:Connect(function()
+        if not active then return end
+        local now = os.clock()
+        if (now - lastDeathNotifiedAt) < 3 then return end
+        lastDeathNotifiedAt = now
+
+        local isAntiKick = (now - lastSelfResetAt) <= 8
+        local reasonText, titleText, colorCode
+
+        if isAntiKick then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
+            reasonText = "Reset để anti kick"
+            if lastSelfResetDetail ~= "" then
+                reasonText = reasonText .. " (" .. lastSelfResetDetail .. ")"
+            end
+            colorCode = 15844367
+            lastSelfResetAt = 0
+            lastSelfResetDetail = ""
+        else
+            titleText = "⚠️ Reset nhân vật!"
+            reasonText = "Reset do mất thuyền"
+            colorCode = 15158332
+        end
+
+        sendWebhook(
+            titleText,
+            string.format("📌 **Lý do:** %s\n%s", reasonText, getStatsText()),
+            colorCode,
+            Mode.Reset
+        )
+    end))
+end
+
+if player.Character then
+    task.spawn(bindDeathWatcher, player.Character)
+end
+trackConn(player.CharacterAdded:Connect(function(char)
+    task.spawn(bindDeathWatcher, char)
+end))
+
+task.spawn(function()
+    while active do
+        task.wait(ANTI_RUBBER.sampleInterval)
+        if not active or not Settings.antiRubberReset then
+            table.clear(posHistory)
+            continue
+        end
+
+        local now = os.clock()
+        if (now - lastRubberReset) < ANTI_RUBBER.cooldownSec or isGrabbingFruit then
+            table.clear(posHistory)
+            continue
+        end
+
+        local char = player.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hrp or not hum or hum.Health <= 0 then
+            table.clear(posHistory)
+            continue
+        end
+
+        table.insert(posHistory, { t = now, p = hrp.Position })
+        while #posHistory > 0 and (now - posHistory[1].t) > ANTI_RUBBER.windowSec do
+            table.remove(posHistory, 1)
+        end
+
+        if #posHistory >= 10 then
+            local totalPath = 0
+            local reversals = 0
+            local prevDir = nil
+
+            for i = 2, #posHistory do
+                local delta = posHistory[i].p - posHistory[i - 1].p
+                local dist = delta.Magnitude
+                if dist >= 8 then
+                    totalPath = totalPath + dist
+                    local dir = delta.Unit
+                    if prevDir and prevDir:Dot(dir) < -0.35 then
+                        reversals = reversals + 1
+                    end
+                    prevDir = dir
+                end
+            end
+
+            local netDist = (posHistory[#posHistory].p - posHistory[1].p).Magnitude
+            local efficiency = totalPath > 0 and (netDist / totalPath) or 1
+
+            if totalPath >= ANTI_RUBBER.minTotalPath
+                and efficiency <= ANTI_RUBBER.maxEfficiency
+                and reversals >= ANTI_RUBBER.minReversals then
+                local detail = string.format(
+                    "đi %.0f studs, tiến %.0f studs, đảo hướng %d lần/%.0fs",
+                    totalPath, netDist, reversals, ANTI_RUBBER.windowSec
+                )
+                doSafeReset(detail)
             end
         end
     end
