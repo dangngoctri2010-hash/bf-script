@@ -2028,18 +2028,20 @@ end)
 -- ===== MODULE: ANTI-RUBBERBAND ĐA ĐIỂM (BẮT LỖI GIẬT 2, 3, 4+ VỊ TRÍ) + MẤT THUYỀN 1P =====
 local ANTI_RUBBER = {
     sampleInterval = 0.17,   -- Không trùng nhịp teleport 0.2s / 0.5s
-    windowSec = 8.0,         -- Cửa sổ theo dõi đủ dài
-    minSamples = 18,         -- Tối thiểu ~3s dữ liệu trước khi xét
-    clusterRadius = 26,      -- Bán kính gom 1 cụm vị trí (bỏ qua rung lắc tại chỗ)
-    minStepDist = 16,        -- Bước di chuyển tối thiểu tính path/reversal
-    dotThreshold = -0.25,    -- Bắt cả góc > 105° (tam giác 120° lẫn tiến-lùi 180°)
-    jumpDistMin = 45,        -- Ngưỡng teleport giật 1 nhịp (studs)
-    jumpSpeedMin = 220,      -- Tốc độ tối thiểu (studs/s) để lọc tụt FPS
-    enemySafeRadius = 260,   -- Gần quái biển thì nâng ngưỡng lên, không khóa mù
-    requiredStrikes = 5,     -- Xác nhận liên tiếp (~0.85s) mới reset
-    cooldownSec = 60,        -- Thời gian chờ sau mỗi lần reset
+    windowSec = 10.0,        -- Cửa sổ phân tích quỹ đạo
+    minSamples = 18,         -- ~3s dữ liệu trước khi xét
+    clusterRadius = 26,      -- Bán kính gom 1 cụm vị trí
+    minStepDist = 18,        -- Bước di chuyển tối thiểu tính path / đảo hướng
+    dotThreshold = -0.30,    -- Góc quay đầu (> ~107°)
+    jumpDistMin = 50,        -- Quãng đường nhảy 1 nhịp tối thiểu (studs)
+    jumpSpeedMin = 240,      -- Tốc độ tối thiểu (studs/s) lọc tụt FPS / đi thường
+    enemySafeRadius = 260,   -- Gần quái biển thì nâng ngưỡng lên
+    triggerDurationSec = 60, -- Phải giật liên tục đủ 60s (1 phút) mới reset
+    minActiveHits = 20,      -- Tối thiểu 20 giây thực sự có nhịp giật mới
+    freshEventWindow = 2.5,  -- Không có nhịp giật mới trong 2.5s thì ngừng đếm
+    cleanGraceSec = 4.0,     -- Hết giật quá 4s thì xóa bộ đếm về 0
+    cooldownSec = 90,        -- Chờ 90s sau mỗi lần reset
 }
-
 local function hasNearbySeaEnemy(hrp)
     if not hrp then return false end
     for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
@@ -2178,19 +2180,27 @@ task.spawn(function()
     end
 end)
 
--- Vòng lặp chống giật đa điểm (Cluster Revisit + Reversal + Speed Filter)
+-- Vòng lặp chống giật đa điểm (chỉ reset khi giật/văng liên tục đủ 1 phút)
+local function resetRubberTimer()
+    State.rubberGlitchSince = nil
+    State.rubberLastHitAt = 0
+    State.rubberLastRawEventAt = 0
+    State.rubberHitCount = 0
+    State.rubberLastCountAt = 0
+end
+
 task.spawn(function()
     while State.active do
         task.wait(ANTI_RUBBER.sampleInterval)
         if not State.active or not Settings.antiRubberReset then
-            State.rubberStrikes = 0
+            resetRubberTimer()
             table.clear(State.posHistory)
             continue
         end
 
         local now = os.clock()
         if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or State.isGrabbingFruit then
-            State.rubberStrikes = 0
+            resetRubberTimer()
             table.clear(State.posHistory)
             continue
         end
@@ -2199,7 +2209,7 @@ task.spawn(function()
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hrp or not hum or hum.Health <= 0 then
-            State.rubberStrikes = 0
+            resetRubberTimer()
             State.lastHrpRef = nil
             table.clear(State.posHistory)
             continue
@@ -2207,7 +2217,7 @@ task.spawn(function()
 
         if hrp ~= State.lastHrpRef then
             State.lastHrpRef = hrp
-            State.rubberStrikes = 0
+            resetRubberTimer()
             table.clear(State.posHistory)
         end
 
@@ -2222,6 +2232,9 @@ task.spawn(function()
             local reversals = 0
             local bigJumpCount = 0
             local prevDir = nil
+            local isLatestJump = false
+            local isLatestRevisit = false
+            local latestSpeed = 0
 
             local clusters = { hist[1].p }
             local visitedBefore = { [1] = true }
@@ -2233,6 +2246,9 @@ task.spawn(function()
                 local dist = delta.Magnitude
                 local dt = math.max(hist[i].t - hist[i - 1].t, 0.05)
                 local speed = dist / dt
+                if i == #hist then
+                    latestSpeed = speed
+                end
 
                 if dist >= ANTI_RUBBER.minStepDist then
                     totalPath = totalPath + dist
@@ -2245,6 +2261,9 @@ task.spawn(function()
 
                 if dist >= ANTI_RUBBER.jumpDistMin and speed >= ANTI_RUBBER.jumpSpeedMin then
                     bigJumpCount = bigJumpCount + 1
+                    if i == #hist then
+                        isLatestJump = true
+                    end
                 end
 
                 local p = hist[i].p
@@ -2262,10 +2281,18 @@ task.spawn(function()
                 if cid and cid ~= lastCluster then
                     if visitedBefore[cid] then
                         revisitCount = revisitCount + 1
+                        if i == #hist and dist >= ANTI_RUBBER.minStepDist then
+                            isLatestRevisit = true
+                        end
                     end
                     visitedBefore[lastCluster] = true
                     lastCluster = cid
                 end
+            end
+
+            -- Chỉ làm mới mốc sự kiện khi ngay tại nhịp hiện tại thực sự bị giật / nhảy lại cụm cũ
+            if isLatestJump or (isLatestRevisit and latestSpeed >= 150) then
+                State.rubberLastRawEventAt = now
             end
 
             local netDist = (hist[#hist].p - hist[1].p).Magnitude
@@ -2274,30 +2301,45 @@ task.spawn(function()
 
             local multiPointGlitch, reversalGlitch = false, false
             if strictMode then
-                -- Khi có quái biển gần hoặc trong Dungeon: chỉ bắt teleport đa điểm rõ rệt
-                multiPointGlitch = (#clusters >= 2 and revisitCount >= 5 and bigJumpCount >= 4 and totalPath >= 420 and efficiency <= 0.25)
-                reversalGlitch = (reversals >= 9 and bigJumpCount >= 3 and totalPath >= 480 and efficiency <= 0.16)
+                multiPointGlitch = (#clusters >= 2 and revisitCount >= 7 and bigJumpCount >= 6 and totalPath >= 520 and efficiency <= 0.22)
+                reversalGlitch = (reversals >= 11 and bigJumpCount >= 5 and totalPath >= 560 and efficiency <= 0.15)
             else
-                -- Khi đang di chuyển / ngoài biển thoáng: bắt cả giật nhanh đa điểm lẫn giật lùi chậm
-                multiPointGlitch = (#clusters >= 2 and revisitCount >= 5 and totalPath >= 320 and efficiency <= 0.30)
-                reversalGlitch = (reversals >= 6 and totalPath >= 360 and efficiency <= 0.22)
+                multiPointGlitch = (#clusters >= 2 and revisitCount >= 6 and bigJumpCount >= 4 and totalPath >= 420 and efficiency <= 0.25)
+                reversalGlitch = (reversals >= 8 and bigJumpCount >= 4 and totalPath >= 460 and efficiency <= 0.20)
             end
 
-            if multiPointGlitch or reversalGlitch then
-                State.rubberStrikes = State.rubberStrikes + 1
-            else
-                State.rubberStrikes = math.max(0, State.rubberStrikes - 1)
-            end
+            local isActivelyGlitching = (multiPointGlitch or reversalGlitch)
+                and (now - (State.rubberLastRawEventAt or 0)) <= ANTI_RUBBER.freshEventWindow
 
-            if State.rubberStrikes >= ANTI_RUBBER.requiredStrikes then
-                State.rubberStrikes = 0
-                State.lastRubberReset = now
-                local tag = multiPointGlitch and "giật đa điểm" or "đảo hướng liên tục"
-                local detail = string.format(
-                    "%s: %d cụm, lặp %d lần, %d cú nhảy, %.0f studs (hiệu suất %.0f%%), đảo %d lần/%.0fs",
-                    tag, #clusters, revisitCount, bigJumpCount, totalPath, efficiency * 100, reversals, ANTI_RUBBER.windowSec
-                )
-                doSafeReset("ANTI_KICK", detail)
+            if isActivelyGlitching then
+                if not State.rubberGlitchSince then
+                    State.rubberGlitchSince = now
+                    State.rubberHitCount = 0
+                    State.rubberLastCountAt = 0
+                end
+                State.rubberLastHitAt = now
+
+                if (now - (State.rubberLastCountAt or 0)) >= 1.0 then
+                    State.rubberLastCountAt = now
+                    State.rubberHitCount = (State.rubberHitCount or 0) + 1
+                end
+
+                local elapsed = now - State.rubberGlitchSince
+                if elapsed >= ANTI_RUBBER.triggerDurationSec
+                    and (State.rubberHitCount or 0) >= ANTI_RUBBER.minActiveHits then
+                    local hits = State.rubberHitCount
+                    resetRubberTimer()
+                    State.lastRubberReset = now
+                    local tag = multiPointGlitch and "giật đa điểm" or "đảo hướng liên tục"
+                    local detail = string.format(
+                        "%s %.0fs (%d nhịp lỗi): %d cụm, lặp %d lần, %d cú nhảy, %.0f studs (hiệu suất %.0f%%), đảo %d lần",
+                        tag, elapsed, hits, #clusters, revisitCount, bigJumpCount, totalPath, efficiency * 100, reversals
+                    )
+                    doSafeReset("ANTI_KICK", detail)
+                end
+            elseif State.rubberGlitchSince
+                and ((now - (State.rubberLastHitAt or 0)) > ANTI_RUBBER.cleanGraceSec or efficiency > 0.45) then
+                resetRubberTimer()
             end
         end
     end
