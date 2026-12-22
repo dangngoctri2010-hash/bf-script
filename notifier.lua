@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (SB/TS Long-AFK Safe Edition)
--- Gồm: Stall Reset (210s) | Max Tiki (90km+90s) | Decay Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
+-- Usagi Hub - Blox Fruits Notifier (SB/TS + Event Island Safe Edition)
+-- Gồm: Max Tiki (90km/15s) | Island Safe Lock (không reset khi có đảo) | Decay Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -23,9 +23,8 @@ local FAR_BOAT_MIN_METERS = 3000   -- Chỉ reset khi cách thuyền từ 3000m.
 local FAR_BOAT_MAX_METERS = 5000   -- ...đến 5000m (vượt quá coi như còn thuyền cũ ở xa, bỏ qua)
 local FAR_BOAT_HOLD_SEC = 3.0      -- Giữ liên tục trong vùng 3000m-5000m đủ 3s mới reset
 local LOST_BOAT_SEC = 60.0         -- Mất thuyền đủ 60s mới tự reset
-local STALL_RESET_SEC = 210.0      -- 3.5 phút không tăng Beli/Frag/SB/TS thì tự reset
 local MAX_TIKI_DIST_METERS = 90000 -- Quá 90,000m (90km) khỏi Tiki...
-local MAX_TIKI_STALL_SEC = 90.0    -- ...mà 90s không có tài nguyên mới thì tự reset
+local MAX_TIKI_HOLD_SEC = 15.0     -- ...liên tục 15s (và không có đảo) thì tự reset
 local DUNGEON_ENERGY_COST = 10     -- Năng lượng Dungeon 50/50, mỗi lần xài 10 (<10 là thiếu)
 local DUNGEON_PLACE_ID = 73902483975735
 
@@ -90,7 +89,7 @@ local Settings = {
     antiRubberReset = true,
     lostBoatAutoReset = true,
     farBoatAutoReset = true,
-    stallAutoReset = true,
+    stallAutoReset = true, -- Dùng cho công tắc "Quá 90km tự Reset" (giữ key cũ để không mất config)
     antiAfk = true,
     espBoat = true,
     espIsland = true,
@@ -216,8 +215,8 @@ local State = {
     rubberGlitchSince = nil,
     rubberLastRawEventAt = 0,
 
-    lastProgressAt = os.clock(),
-    lastStallReset = 0,
+    maxTikiSince = nil,
+    lastMaxTikiReset = 0,
 
     lastAnyAutoResetAt = 0,
     lastSelfResetAt = 0,
@@ -310,6 +309,16 @@ end
 
 local function isInDungeon()
     return State.inDungeonSession or game.PlaceId == DUNGEON_PLACE_ID
+end
+
+local function hasActiveEventIsland()
+    local now = os.clock()
+    for key, st in pairs(State.activeIslands) do
+        if st and (now - st.lastSeen) <= 6 then
+            return true, key
+        end
+    end
+    return false, nil
 end
 
 local function cleanupGrabState()
@@ -1056,11 +1065,11 @@ pcall(function()
         saveConfig()
     end)
 
-    local _, stallValLbl = makeActionBtn(pageSetting, "Kẹt 3.5p / 90km Reset", Settings.stallAutoReset and "BẬT" or "TẮT", 8, function(_, valLbl)
+    local _, stallValLbl = makeActionBtn(pageSetting, "Quá 90km tự Reset", Settings.stallAutoReset and "BẬT" or "TẮT", 8, function(_, valLbl)
         Settings.stallAutoReset = not Settings.stallAutoReset
         valLbl.Text = Settings.stallAutoReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.stallAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        State.lastProgressAt = os.clock()
+        State.maxTikiSince = nil
         saveConfig()
     end)
 
@@ -1204,12 +1213,11 @@ task.spawn(function()
     State.lastFrag = getDataValue("Fragments")
     State.lastBM = math.floor(State.lastBeli / BELI_STEP)
     State.lastFM = math.floor(State.lastFrag / FRAG_STEP)
-    State.lastProgressAt = os.clock()
     State.dataInitialized = true
     updateStatus()
     sendWebhook(
         "🟢 Script đã chạy! (" .. HUB_NAME .. ")",
-        "Đã bật chế độ treo SB/TS (giới hạn 90km) & chống kick.\n" .. getStatsText(),
+        "Đã bật chế độ treo SB/TS (giới hạn 90km, khóa reset khi có đảo).\n" .. getStatsText(),
         5763719,
         1
     )
@@ -1746,6 +1754,7 @@ local function grabSpawnedFruit(obj)
     State.isGrabbingFruit = true
     resetRubberTimer()
     resetBoatTimers()
+    State.maxTikiSince = nil
     table.clear(State.posHistory)
 
     State.grabCooldown[obj] = os.clock()
@@ -1815,7 +1824,6 @@ local function grabSpawnedFruit(obj)
 
     cleanupGrabState()
     State.lastGrabbedAt = os.clock()
-    State.lastProgressAt = os.clock()
 
     local newFruitName = findNewFruitName(beforeFruits)
     local modeUse = math.max(Mode.FruitSpawn, Mode.FruitHeld)
@@ -1838,6 +1846,7 @@ local function grabSpawnedFruit(obj)
 
     resetRubberTimer()
     resetBoatTimers()
+    State.maxTikiSince = nil
     table.clear(State.posHistory)
     State.isGrabbingFruit = false
 end
@@ -1969,10 +1978,6 @@ task.spawn(function()
             local dBeli = curBeli - State.lastBeli
             local dFrag = curFrag - State.lastFrag
 
-            if dBeli > 0 or dFrag > 0 then
-                State.lastProgressAt = now
-            end
-
             if dBeli >= 15000 or dFrag >= 15 then
                 local b0, f0 = State.lastBeli, State.lastFrag
                 task.wait(1.0)
@@ -2010,7 +2015,6 @@ task.spawn(function()
                     if chosenInfo then
                         chosenInfo.counted = true
                         State.lastKillReport = now
-                        State.lastProgressAt = now
                         if chosenInfo.kind == "TS" then
                             State.tsCount = State.tsCount + 1
                             updateStatus()
@@ -2051,7 +2055,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN (STALL + MAX TIKI 90KM + BOAT + DECAY ANTI-RUBBERBAND) =====
+-- ===== MODULE: RESET AN TOÀN (MAX TIKI 90KM/15S + BOAT + DECAY ANTI-RUBBERBAND + KHÓA KHI CÓ ĐẢO) =====
 local ANTI_RUBBER = {
     sampleInterval = 0.2,
     windowSec = 10.0,
@@ -2087,6 +2091,8 @@ local function countNearbySeaEnemies(hrp)
 end
 
 local function doSafeReset(kind, detail)
+    if hasActiveEventIsland() then return end
+
     local now = os.clock()
     if (now - State.lastAnyAutoResetAt) < 15 then return end
 
@@ -2099,7 +2105,7 @@ local function doSafeReset(kind, detail)
     State.lastSelfResetAt = now
     State.lastSelfResetKind = kind or "ANTI_KICK"
     State.lastSelfResetDetail = detail or ""
-    State.lastProgressAt = now
+    State.maxTikiSince = nil
 
     resetRubberTimer()
     clearBoatTracking()
@@ -2130,16 +2136,9 @@ local function bindDeathWatcher(char)
                 reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
             end
             colorCode = 15844367
-        elseif isSelfReset and State.lastSelfResetKind == "STALL_FARM" then
-            titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
-            reasonText = "Reset do kẹt farm lâu không tăng Beli/Frag"
-            if State.lastSelfResetDetail ~= "" then
-                reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
-            end
-            colorCode = 15105570
         elseif isSelfReset and State.lastSelfResetKind == "MAX_TIKI" then
             titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
-            reasonText = "Reset do đi quá xa Tiki (>90km) không ra tài nguyên"
+            reasonText = "Reset do đi quá xa Tiki (>90km) và không có đảo sự kiện"
             if State.lastSelfResetDetail ~= "" then
                 reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
             end
@@ -2172,7 +2171,7 @@ local function bindDeathWatcher(char)
         State.lastSelfResetAt = 0
         State.lastSelfResetKind = ""
         State.lastSelfResetDetail = ""
-        State.lastProgressAt = now
+        State.maxTikiSince = nil
         clearBoatTracking()
         resetRubberTimer()
         State.lastHrpRef = nil
@@ -2192,15 +2191,16 @@ trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
--- Vòng lặp theo dõi Thuyền + Stall (210s) + Max Tiki (90km & 90s)
+-- Vòng lặp theo dõi Thuyền + Max Tiki (90km liên tục 15s, khóa khi có đảo)
 task.spawn(function()
     while State.active do
         task.wait(1.0)
         if not State.active then break end
 
         local now = os.clock()
-        if isBusyWithFruit() then
+        if isBusyWithFruit() or hasActiveEventIsland() then
             resetBoatTimers()
+            State.maxTikiSince = nil
             continue
         end
 
@@ -2211,7 +2211,7 @@ task.spawn(function()
                 State.inDungeonSession = false
             else
                 resetBoatTimers()
-                State.lastProgressAt = now
+                State.maxTikiSince = nil
                 continue
             end
         end
@@ -2271,24 +2271,28 @@ task.spawn(function()
             doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
         end
 
-        -- 3. Quá xa Tiki (>90,000m) + kẹt 90s OR Kẹt không tăng Beli/Frag/SB/TS đủ 210s
-        if not triggered and Settings.stallAutoReset and State.dataInitialized then
-            local idleSec = now - State.lastProgressAt
+        -- 3. Chỉ reset khi quá 90km khỏi Tiki liên tục 15s (và không có đảo sự kiện)
+        if not triggered and Settings.stallAutoReset and not hasActiveEventIsland() then
             local tikiM = getTikiDistanceMeters()
-            if tikiM and tikiM >= MAX_TIKI_DIST_METERS and idleSec >= MAX_TIKI_STALL_SEC
-                and (now - State.lastStallReset) >= 60 then
-                State.lastStallReset = now
-                doSafeReset("MAX_TIKI", string.format("Cách Tiki %dm, đứng tài nguyên %.0fs", tikiM, idleSec))
-            elseif tikiM and tikiM > 1500 and idleSec >= STALL_RESET_SEC
-                and (now - State.lastStallReset) >= 60 then
-                State.lastStallReset = now
-                doSafeReset("STALL_FARM", string.format("%.0fs không tăng Beli/Frag/SB/TS", idleSec))
+            if tikiM and tikiM >= MAX_TIKI_DIST_METERS then
+                if not State.maxTikiSince then
+                    State.maxTikiSince = now
+                elseif (now - State.maxTikiSince) >= MAX_TIKI_HOLD_SEC
+                    and (now - State.lastMaxTikiReset) >= 60 then
+                    State.lastMaxTikiReset = now
+                    State.maxTikiSince = nil
+                    doSafeReset("MAX_TIKI", string.format("Cách Tiki %dm", tikiM))
+                end
+            else
+                State.maxTikiSince = nil
             end
+        else
+            State.maxTikiSince = nil
         end
     end
 end)
 
--- Vòng lặp chống giật tích lũy điểm (xử lý tốt khi 2+ SB/TS đánh chồng nhau)
+-- Vòng lặp chống giật tích lũy điểm (tạm khóa khi có đảo sự kiện)
 task.spawn(function()
     while State.active do
         task.wait(ANTI_RUBBER.sampleInterval)
@@ -2299,7 +2303,7 @@ task.spawn(function()
         end
 
         local now = os.clock()
-        if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or isBusyWithFruit() then
+        if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or isBusyWithFruit() or hasActiveEventIsland() then
             resetRubberTimer()
             table.clear(State.posHistory)
             continue
@@ -2382,7 +2386,6 @@ task.spawn(function()
             local isGlitch = false
             local tag = "giật đa điểm"
             if enemyCount >= 2 then
-                -- Nhiều SB/TS cùng lúc: chỉ cần giật/nhảy tốc độ cao liên tục là cộng điểm
                 if (bigJumpCount >= 5 and totalPath >= 480) or (reversals >= 9 and efficiency <= 0.30) then
                     isGlitch = true
                     tag = string.format("loạn %d sự kiện biển", enemyCount)
