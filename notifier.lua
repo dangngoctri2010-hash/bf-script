@@ -1,4 +1,5 @@
--- dnt86210 Hub - Blox Fruits Notifier + Smooth Grab Fruit + Anti-Rubberband (60s) + Dungeon Fix (50/50, -10) + Sea/Dungeon Split + Boat Watch (3k-5k) + ESP
+-- dnt86210 Hub - Blox Fruits Notifier (Unified Conflict-Free Edition)
+-- Gồm: Smooth Grab Fruit | Anti-Rubberband (60s) | Boat Watch (Lost 60s + Far 3k-5k w/ lastBoatPos) | Dungeon Fix (50/50, <10) | Sea 1/2/3 & Dungeon Split | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -19,14 +20,17 @@ local BELI_STEP = 2000000
 local FRAG_STEP = 4000
 local STUDS_PER_METER = 7.3       -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
 local FAR_BOAT_MIN_METERS = 3000  -- Chỉ reset khi cách thuyền từ 3000m...
-local FAR_BOAT_MAX_METERS = 5000  -- ...đến 5000m (quá 5000m coi như reset nhưng còn thuyền cũ, bỏ qua)
-local FAR_BOAT_HOLD_SEC = 3.0     -- Giữ trong khoảng 3000m-5000m liên tục 3s mới reset
-local DUNGEON_ENERGY_COST = 10    -- Mỗi lần đi Dungeon tốn 10/50 năng lượng (<10 là không đủ)
+local FAR_BOAT_MAX_METERS = 5000  -- ...đến 5000m (vượt quá coi như còn thuyền cũ ở xa, bỏ qua)
+local FAR_BOAT_HOLD_SEC = 3.0     -- Giữ liên tục trong vùng 3000m-5000m đủ 3s mới reset
+local LOST_BOAT_SEC = 60.0        -- Mất thuyền đủ 60s mới tự reset
+local DUNGEON_ENERGY_COST = 10    -- Năng lượng Dungeon 50/50, mỗi lần xài 10 (<10 là thiếu)
+local DUNGEON_PLACE_ID = 73902483975735
 
 local SEA_PLACE_IDS = {
     [2753915549] = "Sea 1",
     [4442272183] = "Sea 2",
     [7449423635] = "Sea 3",
+    [DUNGEON_PLACE_ID] = "Dungeon",
 }
 
 local HttpService = game:GetService("HttpService")
@@ -158,7 +162,7 @@ if Settings.autoExecute then
     setupQueueOnTeleport()
 end
 
--- Gom toàn bộ trạng thái vào 1 bảng
+-- Toàn bộ trạng thái dùng chung
 local State = {
     active = true,
     connections = {},
@@ -175,7 +179,7 @@ local State = {
     tsCount = 0,
     dungeonCount = 0,
     currentFloor = 0,
-    inDungeonSession = false,
+    inDungeonSession = (game.PlaceId == DUNGEON_PLACE_ID),
     lastDungeonFloorAt = 0,
     lastDungeonClearAt = 0,
     lastDungeonEnergyText = "",
@@ -206,6 +210,8 @@ local State = {
     rubberLastRawEventAt = 0,
     rubberHitCount = 0,
     rubberLastCountAt = 0,
+
+    lastAnyAutoResetAt = 0,
     lastSelfResetAt = 0,
     lastSelfResetKind = "",
     lastSelfResetDetail = "",
@@ -214,6 +220,7 @@ local State = {
 
     myBoat = nil,
     hadBoat = false,
+    lastBoatPos = nil,
     boatLostAt = nil,
     lastBoatAutoReset = 0,
     farBoatSince = nil,
@@ -239,18 +246,14 @@ local State = {
 }
 
 local function trackConn(conn)
-    if conn then
-        table.insert(State.connections, conn)
-    end
+    if conn then table.insert(State.connections, conn) end
     return conn
 end
 
 local function clearTextObj(obj)
     local list = State.textConns[obj]
     if list then
-        for _, c in ipairs(list) do
-            pcall(function() c:Disconnect() end)
-        end
+        for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
         State.textConns[obj] = nil
     end
 end
@@ -258,9 +261,7 @@ end
 local function clearValueObj(obj)
     local list = State.valueConns[obj]
     if list then
-        for _, c in ipairs(list) do
-            pcall(function() c:Disconnect() end)
-        end
+        for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
         State.valueConns[obj] = nil
     end
 end
@@ -268,9 +269,7 @@ end
 local function clearEntity(m)
     local list = State.entityConns[m]
     if list then
-        for _, c in ipairs(list) do
-            pcall(function() c:Disconnect() end)
-        end
+        for _, c in ipairs(list) do pcall(function() c:Disconnect() end) end
         State.entityConns[m] = nil
     end
     State.activeEntities[m] = nil
@@ -286,6 +285,14 @@ local function zeroVelocity(hrp)
         hrp.Velocity = Vector3.zero
         hrp.RotVelocity = Vector3.zero
     end)
+end
+
+local function isBusyWithFruit()
+    return State.isGrabbingFruit or (os.clock() - State.lastGrabbedAt) < 5
+end
+
+local function isInDungeon()
+    return State.inDungeonSession or game.PlaceId == DUNGEON_PLACE_ID
 end
 
 local function cleanupGrabState()
@@ -320,6 +327,26 @@ local function clearAllESP()
     end
 end
 
+local function resetRubberTimer()
+    State.rubberGlitchSince = nil
+    State.rubberLastHitAt = 0
+    State.rubberLastRawEventAt = 0
+    State.rubberHitCount = 0
+    State.rubberLastCountAt = 0
+end
+
+local function resetBoatTimers()
+    State.boatLostAt = nil
+    State.farBoatSince = nil
+end
+
+local function clearBoatTracking()
+    State.myBoat = nil
+    State.hadBoat = false
+    State.lastBoatPos = nil
+    resetBoatTimers()
+end
+
 local function stopScript()
     if not State.active then return end
     State.active = false
@@ -327,9 +354,7 @@ local function stopScript()
     clearAllESP()
     State.isGrabbingFruit = false
     table.clear(State.posHistory)
-    for _, c in ipairs(State.connections) do
-        pcall(function() c:Disconnect() end)
-    end
+    for _, c in ipairs(State.connections) do pcall(function() c:Disconnect() end) end
     table.clear(State.connections)
     for obj in pairs(State.textConns) do clearTextObj(obj) end
     for obj in pairs(State.valueConns) do clearValueObj(obj) end
@@ -346,15 +371,11 @@ env.BF_Notifier_Cleanup = stopScript
 
 -- Nhận diện Sea 1 / Sea 2 / Sea 3 & Dungeon
 local function getSeaLabel()
-    local sea = SEA_PLACE_IDS[game.PlaceId]
-    if sea then return sea end
-    return "Sea khác (" .. tostring(game.PlaceId) .. ")"
+    return SEA_PLACE_IDS[game.PlaceId] or ("Sea khác (" .. tostring(game.PlaceId) .. ")")
 end
 
 local function getLocationLabel()
-    if State.inDungeonSession then
-        return "Dungeon"
-    end
+    if isInDungeon() then return "Dungeon" end
     return getSeaLabel()
 end
 
@@ -443,7 +464,7 @@ local function getTikiDistanceText()
     return string.format("%dm", studsToMeters((State.tikiCachedPos - hrp.Position).Magnitude))
 end
 
--- Chu kỳ trăng 1/8 -> 8/8 (3/8 = Cận Full Moon, 4/8 = FULL MOON)
+-- Chu kỳ trăng 1/8 -> 8/8
 local MOON_MAP_8 = {
     ["9709135895"] = 1,
     ["9709139597"] = 2,
@@ -459,53 +480,45 @@ local function getMoonState()
     local sky = Lighting:FindFirstChildOfClass("Sky")
     local id = sky and tostring(sky.MoonTextureId or ""):match("%d+")
     local phase = id and MOON_MAP_8[id] or nil
-    if not phase then
-        return nil, "Không rõ", "?", false, false
-    end
+    if not phase then return nil, "Không rõ", "?", false, false end
     local shortTxt = tostring(phase) .. "/8"
     local fullTxt = shortTxt
-    if phase == 4 then
-        fullTxt = "4/8 (FULL MOON)"
-    elseif phase == 3 then
-        fullTxt = "3/8 (Cận Full Moon)"
-    end
+    if phase == 4 then fullTxt = "4/8 (FULL MOON)"
+    elseif phase == 3 then fullTxt = "3/8 (Cận Full Moon)" end
     return phase, fullTxt, shortTxt, (phase == 4), (phase == 3)
 end
 
 local function getStatsText()
-    local locLabel = getLocationLabel()
-    local seaLabel = getSeaLabel()
     local floorText = State.currentFloor > 0 and tostring(State.currentFloor) or "-"
     local _, moonText = getMoonState()
     local energyLine = State.lastDungeonEnergyText ~= "" and ("\n⚡ NL Dungeon: **" .. State.lastDungeonEnergyText .. "**") or ""
-    if State.inDungeonSession then
+    if isInDungeon() then
         return string.format(
-            "👤 Nhân vật: **%s**\n🗺️ Khu vực: **🏰 Dungeon** (từ **%s**)\n🏰 Dungeon: **#%d** (Màn **%s**)%s\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**",
-            player.Name, seaLabel, State.dungeonCount, floorText, energyLine, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments"))
+            "👤 Nhân vật: **%s**\n🗺️ Khu vực: **🏰 Dungeon**\n🏰 Dungeon: **#%d** (Màn **%s**)%s\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**",
+            player.Name, State.dungeonCount, floorText, energyLine, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments"))
         )
     end
     return string.format(
         "👤 Nhân vật: **%s**\n🗺️ Khu vực: **🌊 %s**\n📍 Cách Tiki Outpost: **%s**\n🌙 Đêm: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)%s\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
-        player.Name, locLabel, getTikiDistanceText(), moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), State.dungeonCount, floorText, energyLine, State.sbCount, State.tsCount
+        player.Name, getSeaLabel(), getTikiDistanceText(), moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), State.dungeonCount, floorText, energyLine, State.sbCount, State.tsCount
     )
 end
 
 local function updateStatus()
-    if State.statusLblRef and State.statusLblRef.Parent then
-        local fTxt = State.currentFloor > 0 and ("Màn " .. State.currentFloor) or "Màn -"
-        local eTxt = State.lastDungeonEnergyText ~= "" and (" • NL: " .. State.lastDungeonEnergyText) or ""
+    if not (State.statusLblRef and State.statusLblRef.Parent) then return end
+    local fTxt = State.currentFloor > 0 and ("Màn " .. State.currentFloor) or "Màn -"
+    local eTxt = State.lastDungeonEnergyText ~= "" and (" • NL: " .. State.lastDungeonEnergyText) or ""
+    if isInDungeon() then
+        State.statusLblRef.Text = string.format(
+            "[Dungeon] #%d (%s)%s • f%s",
+            State.dungeonCount, fTxt, eTxt, formatNum(getDataValue("Fragments"))
+        )
+    else
         local _, _, moonShort = getMoonState()
-        if State.inDungeonSession then
-            State.statusLblRef.Text = string.format(
-                "[Dungeon] #%d (%s)%s • f%s",
-                State.dungeonCount, fTxt, eTxt, formatNum(getDataValue("Fragments"))
-            )
-        else
-            State.statusLblRef.Text = string.format(
-                "[%s] Đêm: %s • Tiki: %s • SB: %d • TS: %d • DG: %d",
-                getSeaLabel(), moonShort, getTikiDistanceText(), State.sbCount, State.tsCount, State.dungeonCount
-            )
-        end
+        State.statusLblRef.Text = string.format(
+            "[%s] Đêm: %s • Tiki: %s • SB: %d • TS: %d • DG: %d",
+            getSeaLabel(), moonShort, getTikiDistanceText(), State.sbCount, State.tsCount, State.dungeonCount
+        )
     end
 end
 
@@ -528,9 +541,7 @@ local function sendWebhook(title, desc, color, modeVal, sync, forceScope)
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }}
     }
-    if shouldTag then
-        payload.content = "<@&" .. ROLE_ID .. ">"
-    end
+    if shouldTag then payload.content = "<@&" .. ROLE_ID .. ">" end
     local function doPost()
         pcall(function()
             req({
@@ -541,18 +552,12 @@ local function sendWebhook(title, desc, color, modeVal, sync, forceScope)
             })
         end)
     end
-    if sync then
-        doPost()
-    else
-        task.spawn(doPost)
-    end
+    if sync then doPost() else task.spawn(doPost) end
 end
 
 local function copyToClipboard(txt)
     local clip = setclipboard or toclipboard or (syn and syn.write_clipboard)
-    if clip then
-        return pcall(clip, txt)
-    end
+    if clip then return pcall(clip, txt) end
     return false
 end
 
@@ -561,9 +566,7 @@ local function applyLogoAsync(btn, fallbackLbl)
         local loaded = false
         local customAsset = getcustomasset or getsynasset
         if customAsset and writefile and req then
-            local ok, res = pcall(function()
-                return req({ Url = LOGO_URL, Method = "GET" })
-            end)
+            local ok, res = pcall(function() return req({ Url = LOGO_URL, Method = "GET" }) end)
             local body = ok and res and (res.Body or res.body)
             if body and #body > 0 and pcall(function() writefile(LOGO_FILE, body) end) then
                 local got, asset = pcall(customAsset, LOGO_FILE)
@@ -675,7 +678,7 @@ local function hasAliveBoat()
     return true
 end
 
--- UI 4 tab ngang (Sea Event | Dungeon | Fruit | Setting) + viền RGB
+-- UI 4 tab ngang (Sea Event | Dungeon | Fruit | Setting)
 pcall(function()
     for _, container in ipairs({
         (gethui and gethui()) or nil,
@@ -1008,11 +1011,7 @@ pcall(function()
         valLbl.Text = Settings.antiRubberReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         if not Settings.antiRubberReset then
-            State.rubberGlitchSince = nil
-            State.rubberLastHitAt = 0
-            State.rubberLastRawEventAt = 0
-            State.rubberHitCount = 0
-            State.rubberLastCountAt = 0
+            resetRubberTimer()
             table.clear(State.posHistory)
         end
         saveConfig()
@@ -1022,6 +1021,7 @@ pcall(function()
         Settings.lostBoatAutoReset = not Settings.lostBoatAutoReset
         valLbl.Text = Settings.lostBoatAutoReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.lostBoatAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        if not Settings.lostBoatAutoReset then State.boatLostAt = nil end
         saveConfig()
     end)
 
@@ -1029,9 +1029,7 @@ pcall(function()
         Settings.farBoatAutoReset = not Settings.farBoatAutoReset
         valLbl.Text = Settings.farBoatAutoReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.farBoatAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        if not Settings.farBoatAutoReset then
-            State.farBoatSince = nil
-        end
+        if not Settings.farBoatAutoReset then State.farBoatSince = nil end
         saveConfig()
     end)
 
@@ -1176,8 +1174,9 @@ task.spawn(function()
     )
 end)
 
--- Theo dõi Đêm & Moon (tôn trọng công tắc Mode.Island)
+-- Theo dõi Đêm & Moon (chỉ báo khi ngoài Dungeon)
 local function evaluateMoonAlert()
+    if isInDungeon() then return end
     local phase, _, _, isFull, isNearFull = getMoonState()
     if phase and State.lastMoonAlertPhase ~= phase then
         if isFull then
@@ -1196,9 +1195,7 @@ task.spawn(function()
         local t = Lighting.ClockTime
         local nightNow = (t >= 18 or t < 6)
         if nightNow then
-            if not State.isCurrentlyNight then
-                State.isCurrentlyNight = true
-            end
+            if not State.isCurrentlyNight then State.isCurrentlyNight = true end
             evaluateMoonAlert()
         elseif State.isCurrentlyNight then
             State.isCurrentlyNight = false
@@ -1209,7 +1206,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: DUNGEON TRACKER (50/50 NĂNG LƯỢNG, -10 MỖI LẦN + BÁO QUA DUNGEON + TÁCH RIÊNG [Dungeon] / [Sea 1/2/3]) =====
+-- ===== MODULE: DUNGEON TRACKER (50/50, -10 MỖI LẦN + BÁO QUA DUNGEON) =====
 local VI_UPPER_MAP = {
     { "Đ", "đ" },
     { "À", "à" }, { "Á", "á" }, { "Ả", "ả" }, { "Ã", "ã" }, { "Ạ", "ạ" },
@@ -1243,7 +1240,9 @@ local function notifyOutOfEnergy(reason, energyVal, maxVal)
     local now = os.clock()
     if (now - State.lastEnergyAlert) < 45 then return end
     State.lastEnergyAlert = now
-    State.inDungeonSession = false
+    if game.PlaceId ~= DUNGEON_PLACE_ID then
+        State.inDungeonSession = false
+    end
     updateStatus()
     local extra = ""
     if energyVal ~= nil and maxVal ~= nil then
@@ -1266,9 +1265,7 @@ local function notifyDungeonCleared(reason)
     local now = os.clock()
     if (now - State.lastDungeonClearAt) < 15 then return end
     State.lastDungeonClearAt = now
-    if State.dungeonCount == 0 then
-        State.dungeonCount = 1
-    end
+    if State.dungeonCount == 0 then State.dungeonCount = 1 end
     updateStatus()
     sendWebhook(
         string.format("[Dungeon] ✅ Qua / Hoàn thành Dungeon #%d!", State.dungeonCount),
@@ -1297,6 +1294,7 @@ local function updateDungeonFloor(floorNum)
     if floorNum ~= State.currentFloor then
         State.currentFloor = floorNum
         State.lastDungeonFloorAt = now
+        resetBoatTimers()
         updateStatus()
         sendWebhook(
             string.format("[Dungeon] 🏰 Dungeon #%d • Màn %d", State.dungeonCount, State.currentFloor),
@@ -1407,8 +1405,7 @@ local function getObjContextFlags(obj)
                     local ok, stxt = pcall(function() return s.ContentText ~= "" and s.ContentText or s.Text end)
                     if ok and stxt and #stxt <= 60 then
                         local sn = normalizeVi(stxt)
-                        if sn:find("dungeon", 1, true) or sn:find("hầm ngục", 1, true)
-                            or sn:find("raid ticket", 1, true) then
+                        if sn:find("dungeon", 1, true) or sn:find("hầm ngục", 1, true) or sn:find("raid ticket", 1, true) then
                             isDungeonCtx = true
                             break
                         end
@@ -1449,8 +1446,7 @@ local function parseDungeonGuiObj(obj)
         or clean:find("charge", 1, true) ~= nil
         or clean:find("attempt", 1, true) ~= nil
 
-    -- 1. Báo không đủ / hết năng lượng theo cụm chữ
-    if isDungeonCtx or isBannerCtx or hasDungeonWord then
+    if isDungeonCtx or isBannerCtx or hasDungeonWord or isInDungeon() then
         for _, phrase in ipairs(DUNGEON_OUT_PHRASES) do
             if clean:find(phrase, 1, true) then
                 notifyOutOfEnergy(raw, State.lastDungeonEnergyNum, 50)
@@ -1459,19 +1455,15 @@ local function parseDungeonGuiObj(obj)
         end
     end
 
-    -- 2. Báo qua màn / hoàn thành Dungeon
-    if isDungeonCtx or isBannerCtx or hasDungeonWord or State.inDungeonSession then
+    if isDungeonCtx or isBannerCtx or hasDungeonWord or isInDungeon() then
         for _, phrase in ipairs(DUNGEON_CLEAR_PHRASES) do
             if clean:find(phrase, 1, true) then
-                if isDungeonCtx or hasDungeonWord or State.inDungeonSession then
-                    notifyDungeonCleared(raw)
-                    return
-                end
+                notifyDungeonCleared(raw)
+                return
             end
         end
     end
 
-    -- 3. Theo dõi năng lượng dạng X/Y (đặc biệt 50/50, mỗi lần xài 10 -> <10 là báo thiếu!)
     if not isCombatBar and (isDungeonCtx or hasDungeonWord or hasEnergyWord or clean:match("^%s*%d+%s*/%s*50%s*$")) then
         local a, b = clean:match("(%d+)%s*/%s*(%d+)")
         if a and b then
@@ -1486,10 +1478,8 @@ local function parseDungeonGuiObj(obj)
 
                 local minNeed = isFiftyScale and DUNGEON_ENERGY_COST or 1
                 if curN < minNeed and (prev == nil or prev >= minNeed) then
-                    if isDungeonCtx or hasDungeonWord or hasEnergyWord or isFiftyScale then
-                        notifyOutOfEnergy(raw, curN, maxN)
-                        return
-                    end
+                    notifyOutOfEnergy(raw, curN, maxN)
+                    return
                 end
             end
         elseif isDungeonCtx and hasEnergyWord then
@@ -1515,8 +1505,7 @@ local function parseDungeonGuiObj(obj)
         if clean:find(bad, 1, true) then return end
     end
 
-    -- 4. Bắt số màn / tầng Dungeon
-    if isDungeonCtx or isBannerCtx or hasDungeonWord or #clean <= 32 then
+    if isDungeonCtx or isBannerCtx or hasDungeonWord or isInDungeon() or #clean <= 32 then
         for _, pat in ipairs(DUNGEON_FLOOR_PATTERNS) do
             local n = clean:match(pat)
             if n then
@@ -1562,9 +1551,7 @@ end
 task.spawn(function()
     local pg = player:WaitForChild("PlayerGui", 15)
     if not pg or not State.active then return end
-    for _, v in ipairs(pg:GetDescendants()) do
-        watchTextObject(v)
-    end
+    for _, v in ipairs(pg:GetDescendants()) do watchTextObject(v) end
     trackConn(pg.DescendantAdded:Connect(watchTextObject))
 end)
 
@@ -1596,9 +1583,7 @@ local function scanAttrAndValues(container)
 
     local function checkAttrs()
         if not State.active then return end
-        for k, v in pairs(container:GetAttributes()) do
-            checkDungeonKV(k, v, prevMap)
-        end
+        for k, v in pairs(container:GetAttributes()) do checkDungeonKV(k, v, prevMap) end
     end
     checkAttrs()
     trackConn(container.AttributeChanged:Connect(checkAttrs))
@@ -1621,9 +1606,7 @@ local function scanAttrAndValues(container)
     end
 
     pcall(function()
-        for _, v in ipairs(container:GetDescendants()) do
-            watchVal(v)
-        end
+        for _, v in ipairs(container:GetDescendants()) do watchVal(v) end
         trackConn(container.DescendantAdded:Connect(watchVal))
     end)
 end
@@ -1659,9 +1642,7 @@ pcall(function()
                     local msg = "Disconnected"
                     pcall(function()
                         local lbl = child:FindFirstChild("ErrorMessage", true)
-                        if lbl and lbl:IsA("TextLabel") and lbl.Text ~= "" then
-                            msg = lbl.Text
-                        end
+                        if lbl and lbl:IsA("TextLabel") and lbl.Text ~= "" then msg = lbl.Text end
                     end)
                     triggerDisconnect(msg)
                 end)
@@ -1739,20 +1720,16 @@ task.spawn(function()
         local now = os.clock()
         local wo = Workspace:FindFirstChild("_WorldOrigin")
         local locs = wo and wo:FindFirstChild("Locations")
-        if locs then
-            for _, v in ipairs(locs:GetChildren()) do checkIslandObj(v) end
-        end
+        if locs then for _, v in ipairs(locs:GetChildren()) do checkIslandObj(v) end end
         local mapF = Workspace:FindFirstChild("Map")
-        if mapF then
-            for _, v in ipairs(mapF:GetChildren()) do checkIslandObj(v) end
-        end
+        if mapF then for _, v in ipairs(mapF:GetChildren()) do checkIslandObj(v) end end
         for key, st in pairs(State.activeIslands) do
             if (now - st.lastSeen) > 6 then State.activeIslands[key] = nil end
         end
     end
 end)
 
--- Tiện ích nhận diện trái ác quỷ
+-- Tiện ích trái ác quỷ
 local function isFruitName(name)
     local n = string.lower(tostring(name))
     if n:find("dealer", 1, true) or n:find("notifier", 1, true)
@@ -1780,9 +1757,7 @@ local function isSpawnedFruitObj(obj)
     if not obj or obj.Parent ~= Workspace then return false end
     if not (obj:IsA("Tool") or obj:IsA("Model")) then return false end
     if obj:FindFirstChildOfClass("Humanoid") then return false end
-    if obj:IsA("Tool") then
-        return isFruitName(obj.Name) or obj:FindFirstChild("EatRemote") ~= nil
-    end
+    if obj:IsA("Tool") then return isFruitName(obj.Name) or obj:FindFirstChild("EatRemote") ~= nil end
     if obj:FindFirstChild("EatRemote") ~= nil then return true end
     if isFruitName(obj.Name) and obj:FindFirstChild("Handle") ~= nil then
         local h = obj:FindFirstChild("Handle")
@@ -1831,7 +1806,7 @@ local function watchFruits(container)
     State.watchedContainers[container] = true
     local function onAdd(item)
         if not State.active or not isFruitTool(item) then return end
-        if State.isGrabbingFruit or (os.clock() - State.lastGrabbedAt) < 3 then
+        if isBusyWithFruit() then
             State.notifiedHeldFruits[item.Name] = true
             return
         end
@@ -1866,7 +1841,7 @@ trackConn(player.CharacterAdded:Connect(function(c)
     watchFruits(player:FindFirstChild("Backpack"))
 end))
 
--- Tự nhặt trái spawn (FIX văng qua văng lại: di chuyển theo Heartbeat + PlatformStand + xóa vận tốc)
+-- Tự nhặt trái spawn (Heartbeat + PlatformStand + zeroVelocity chống văng qua văng lại)
 local function grabSpawnedFruit(obj)
     if State.isGrabbingFruit or not State.active or not Settings.autoGrabFruit then return end
     if not isSpawnedFruitObj(obj) then return end
@@ -1877,6 +1852,10 @@ local function grabSpawnedFruit(obj)
     if not handle or not hrp or not hum or hum.Health <= 0 then return end
 
     State.isGrabbingFruit = true
+    resetRubberTimer()
+    resetBoatTimers()
+    table.clear(State.posHistory)
+
     State.grabCooldown[obj] = os.clock()
     local rawName = obj.Name
     local beforeFruits = snapshotHeldFruits()
@@ -1903,7 +1882,6 @@ local function grabSpawnedFruit(obj)
         local speed = GRAB_SPEEDS[Settings.grabSpeedIdx] or 220
         local maxTime = 45
         local startClock = os.clock()
-        local lastStep = startClock
         local arrived = false
 
         while State.active and Settings.autoGrabFruit do
@@ -1927,8 +1905,7 @@ local function grabSpawnedFruit(obj)
                 break
             else
                 local step = math.min(dist, speed * dt)
-                local nextPos = curPos + (offset.Unit * step)
-                hrp.CFrame = CFrame.new(nextPos)
+                hrp.CFrame = CFrame.new(curPos + (offset.Unit * step))
             end
         end
 
@@ -1972,6 +1949,9 @@ local function grabSpawnedFruit(obj)
         State.grabCooldown[obj] = nil
     end
 
+    resetRubberTimer()
+    resetBoatTimers()
+    table.clear(State.posHistory)
     State.isGrabbingFruit = false
 end
 
@@ -2038,12 +2018,8 @@ end)
 local function classifyEnemy(folderName, m)
     if not m or not m:IsA("Model") then return nil end
     local n = string.lower(tostring(m.Name)):gsub("[%s_%-]", "")
-    if n:find("terrorshark", 1, true) or n:find("terror", 1, true) then
-        return "TS"
-    end
-    if folderName == "SeaBeasts" or n:find("seabeast", 1, true) then
-        return "SB"
-    end
+    if n:find("terrorshark", 1, true) or n:find("terror", 1, true) then return "TS" end
+    if folderName == "SeaBeasts" or n:find("seabeast", 1, true) then return "SB" end
     return nil
 end
 
@@ -2192,7 +2168,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ANTI-RUBBERBAND ĐA ĐIỂM (60s) + MẤT THUYỀN 1P + XA THUYỀN 3000m-5000m =====
+-- ===== MODULE: RESET AN TOÀN (CHỐNG ĐÁ NHAU GIỮA ANTI-RUBBER / MẤT THUYỀN 60s / XA THUYỀN 3k-5k) =====
 local ANTI_RUBBER = {
     sampleInterval = 0.17,
     windowSec = 10.0,
@@ -2228,29 +2204,25 @@ local function hasNearbySeaEnemy(hrp)
     return false
 end
 
-local function resetRubberTimer()
-    State.rubberGlitchSince = nil
-    State.rubberLastHitAt = 0
-    State.rubberLastRawEventAt = 0
-    State.rubberHitCount = 0
-    State.rubberLastCountAt = 0
-end
-
 local function doSafeReset(kind, detail)
+    local now = os.clock()
+    if (now - State.lastAnyAutoResetAt) < 15 then return end
+
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return end
 
+    State.lastAnyAutoResetAt = now
     State.resetCount = State.resetCount + 1
-    State.lastSelfResetAt = os.clock()
+    State.lastSelfResetAt = now
     State.lastSelfResetKind = kind or "ANTI_KICK"
     State.lastSelfResetDetail = detail or ""
+
     resetRubberTimer()
+    clearBoatTracking()
     table.clear(State.posHistory)
 
-    pcall(function()
-        hum.Health = 0
-    end)
+    pcall(function() hum.Health = 0 end)
 end
 
 local function bindDeathWatcher(char)
@@ -2286,7 +2258,7 @@ local function bindDeathWatcher(char)
                 reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
             end
             colorCode = 15105570
-        elseif State.inDungeonSession then
+        elseif isInDungeon() then
             titleText = "⚠️ Chết / Reset trong Dungeon"
             reasonText = "Reset trong Dungeon"
             colorCode = 15105570
@@ -2303,10 +2275,7 @@ local function bindDeathWatcher(char)
         State.lastSelfResetAt = 0
         State.lastSelfResetKind = ""
         State.lastSelfResetDetail = ""
-        State.boatLostAt = nil
-        State.farBoatSince = nil
-        State.hadBoat = false
-        State.myBoat = nil
+        clearBoatTracking()
         resetRubberTimer()
         State.lastHrpRef = nil
         table.clear(State.posHistory)
@@ -2325,21 +2294,26 @@ trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
--- Vòng lặp theo dõi thuyền (mất thuyền > 60s hoặc đi xa thuyền 3000m - 5000m tự reset)
+-- Vòng lặp theo dõi thuyền (nhớ lastBoatPos chống stream-out, tạm dừng khi nhặt trái hoặc ở Dungeon)
 task.spawn(function()
     while State.active do
         task.wait(1.0)
         if not State.active then break end
 
         local now = os.clock()
+
+        if isBusyWithFruit() then
+            resetBoatTimers()
+            continue
+        end
+
         local found = findMyBoat()
 
-        if State.inDungeonSession then
-            if found or (State.lastDungeonFloorAt > 0 and (now - State.lastDungeonFloorAt) > 180) then
+        if isInDungeon() then
+            if found or (game.PlaceId ~= DUNGEON_PLACE_ID and State.lastDungeonFloorAt > 0 and (now - State.lastDungeonFloorAt) > 180) then
                 State.inDungeonSession = false
             else
-                State.boatLostAt = nil
-                State.farBoatSince = nil
+                resetBoatTimers()
                 continue
             end
         end
@@ -2350,41 +2324,22 @@ task.spawn(function()
                 State.myBoat = found
                 State.hadBoat = true
                 State.boatLostAt = nil
+                local p = getObjectPos(found)
+                if p then State.lastBoatPos = p end
             elseif State.hadBoat and not State.boatLostAt then
                 State.boatLostAt = now
-                State.farBoatSince = nil
             end
         elseif State.hadBoat and not State.boatLostAt then
             State.boatLostAt = now
-            State.farBoatSince = nil
         end
 
-        -- 1. Mất thuyền quá 60s tự reset
-        if Settings.lostBoatAutoReset
-            and State.boatLostAt
-            and (now - State.boatLostAt) >= 60
-            and (now - State.lastBoatAutoReset) >= 45
-            and not State.isGrabbingFruit then
-            State.lastBoatAutoReset = now
-            State.boatLostAt = nil
-            State.farBoatSince = nil
-            State.hadBoat = false
-            State.myBoat = nil
-            doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
-            continue
-        end
-
-        -- 2. Đi xa thuyền từ 3000m đến 5000m (liên tục 3s) tự reset
-        if Settings.farBoatAutoReset
-            and not State.isGrabbingFruit
-            and (now - State.lastGrabbedAt) >= 5
-            and State.myBoat
-            and State.myBoat.Parent
-            and not State.boatLostAt then
+        -- Ưu tiên kiểm tra 1: Xa thuyền 3000m - 5000m liên tục 3s (dùng được cả lastBoatPos khi thuyền bị ẩn xa)
+        local triggeredFar = false
+        if Settings.farBoatAutoReset and State.hadBoat then
             local char = player.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local boatPos = getObjectPos(State.myBoat)
+            local boatPos = (State.myBoat and State.myBoat.Parent and getObjectPos(State.myBoat)) or State.lastBoatPos
 
             if hrp and hum and hum.Health > 0 and boatPos then
                 local distM = studsToMeters((boatPos - hrp.Position).Magnitude)
@@ -2394,10 +2349,7 @@ task.spawn(function()
                     elseif (now - State.farBoatSince) >= FAR_BOAT_HOLD_SEC
                         and (now - State.lastFarBoatReset) >= 45 then
                         State.lastFarBoatReset = now
-                        State.farBoatSince = nil
-                        State.boatLostAt = nil
-                        State.hadBoat = false
-                        State.myBoat = nil
+                        triggeredFar = true
                         doSafeReset("FAR_BOAT", string.format("Cách thuyền %dm", distM))
                     end
                 else
@@ -2409,10 +2361,20 @@ task.spawn(function()
         else
             State.farBoatSince = nil
         end
+
+        -- Ưu tiên kiểm tra 2: Mất thuyền thật sự quá 60s
+        if not triggeredFar
+            and Settings.lostBoatAutoReset
+            and State.boatLostAt
+            and (now - State.boatLostAt) >= LOST_BOAT_SEC
+            and (now - State.lastBoatAutoReset) >= 45 then
+            State.lastBoatAutoReset = now
+            doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
+        end
     end
 end)
 
--- Vòng lặp chống giật đa điểm (chỉ reset khi giật/văng liên tục đủ 1 phút)
+-- Vòng lặp chống giật đa điểm (60s, tạm dừng khi nhặt trái)
 task.spawn(function()
     while State.active do
         task.wait(ANTI_RUBBER.sampleInterval)
@@ -2423,9 +2385,7 @@ task.spawn(function()
         end
 
         local now = os.clock()
-        if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec
-            or State.isGrabbingFruit
-            or (now - State.lastGrabbedAt) < 5 then
+        if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or isBusyWithFruit() then
             resetRubberTimer()
             table.clear(State.posHistory)
             continue
@@ -2454,18 +2414,14 @@ task.spawn(function()
         end
 
         if #hist >= ANTI_RUBBER.minSamples then
-            local totalPath = 0
-            local reversals = 0
-            local bigJumpCount = 0
+            local totalPath, reversals, bigJumpCount = 0, 0, 0
             local prevDir = nil
-            local isLatestJump = false
-            local isLatestRevisit = false
+            local isLatestJump, isLatestRevisit = false, false
             local latestSpeed = 0
 
             local clusters = { hist[1].p }
             local visitedBefore = { [1] = true }
-            local lastCluster = 1
-            local revisitCount = 0
+            local lastCluster, revisitCount = 1, 0
 
             for i = 2, #hist do
                 local delta = hist[i].p - hist[i - 1].p
@@ -2518,9 +2474,9 @@ task.spawn(function()
 
             local netDist = (hist[#hist].p - hist[1].p).Magnitude
             local efficiency = totalPath > 0 and (netDist / totalPath) or 1
-            local strictMode = hasNearbySeaEnemy(hrp) or State.inDungeonSession
+            local strictMode = hasNearbySeaEnemy(hrp) or isInDungeon()
 
-            local multiPointGlitch, reversalGlitch = false, false
+            local multiPointGlitch, reversalGlitch
             if strictMode then
                 multiPointGlitch = (#clusters >= 2 and revisitCount >= 7 and bigJumpCount >= 6 and totalPath >= 520 and efficiency <= 0.22)
                 reversalGlitch = (reversals >= 11 and bigJumpCount >= 5 and totalPath >= 560 and efficiency <= 0.15)
@@ -2566,7 +2522,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ESP THUYỀN CỦA TÔI / ĐẢO SỰ KIỆN BIỂN / TRÁI ÁC QUỶ =====
+-- ===== MODULE: ESP =====
 local function getESPFolder()
     if State.espFolder and State.espFolder.Parent then return State.espFolder end
     local f = Instance.new("Folder")
