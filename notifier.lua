@@ -1,11 +1,11 @@
--- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband (Multi-Point) + Dungeon Fix + Boat Watch + ESP
+-- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband (60s) + Dungeon Fix + Boat Watch (>3000m Reset) + ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
     env.BF_Notifier_Cleanup = nil
 end
 
-local HUB_NAME = "Usagi"
+local HUB_NAME = "Usagi Hub"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
 local LOGO_FILE = "dnt86210_logo.jpeg"
@@ -17,7 +17,9 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJ
 local ROLE_ID = "1584560049454579762"
 local BELI_STEP = 2000000
 local FRAG_STEP = 4000
-local STUDS_PER_METER = 7.3 -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
+local STUDS_PER_METER = 7.3      -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
+local FAR_BOAT_MAX_METERS = 3000 -- Đi xa thuyền quá 3000m tự reset
+local FAR_BOAT_HOLD_SEC = 3.0    -- Phải vượt quá 3000m liên tục 3s mới reset (tránh lag 1 nhịp)
 
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
@@ -73,6 +75,7 @@ local Settings = {
     grabSpeedIdx = 2,
     antiRubberReset = true,
     lostBoatAutoReset = true,
+    farBoatAutoReset = true,
     espBoat = true,
     espIsland = true,
     espFruit = true,
@@ -98,6 +101,7 @@ pcall(function()
                 if type(s.grabSpeedIdx) == "number" and GRAB_SPEEDS[s.grabSpeedIdx] then Settings.grabSpeedIdx = s.grabSpeedIdx end
                 if type(s.antiRubberReset) == "boolean" then Settings.antiRubberReset = s.antiRubberReset end
                 if type(s.lostBoatAutoReset) == "boolean" then Settings.lostBoatAutoReset = s.lostBoatAutoReset end
+                if type(s.farBoatAutoReset) == "boolean" then Settings.farBoatAutoReset = s.farBoatAutoReset end
                 if type(s.espBoat) == "boolean" then Settings.espBoat = s.espBoat end
                 if type(s.espIsland) == "boolean" then Settings.espIsland = s.espIsland end
                 if type(s.espFruit) == "boolean" then Settings.espFruit = s.espFruit end
@@ -188,7 +192,11 @@ local State = {
     posHistory = {},
     lastHrpRef = nil,
     lastRubberReset = 0,
-    rubberStrikes = 0,
+    rubberGlitchSince = nil,
+    rubberLastHitAt = 0,
+    rubberLastRawEventAt = 0,
+    rubberHitCount = 0,
+    rubberLastCountAt = 0,
     lastSelfResetAt = 0,
     lastSelfResetKind = "",
     lastSelfResetDetail = "",
@@ -199,6 +207,8 @@ local State = {
     hadBoat = false,
     boatLostAt = nil,
     lastBoatAutoReset = 0,
+    farBoatSince = nil,
+    lastFarBoatReset = 0,
 
     espFolder = nil,
     espObjects = {},
@@ -936,7 +946,11 @@ pcall(function()
         valLbl.Text = Settings.antiRubberReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         if not Settings.antiRubberReset then
-            State.rubberStrikes = 0
+            State.rubberGlitchSince = nil
+            State.rubberLastHitAt = 0
+            State.rubberLastRawEventAt = 0
+            State.rubberHitCount = 0
+            State.rubberLastCountAt = 0
             table.clear(State.posHistory)
         end
         saveConfig()
@@ -949,21 +963,31 @@ pcall(function()
         saveConfig()
     end)
 
-    local _, espBoatValLbl = makeActionBtn(pageSetting, "ESP Thuyền của tôi", Settings.espBoat and "BẬT" or "TẮT", 7, function(_, valLbl)
+    local _, farBoatValLbl = makeActionBtn(pageSetting, "Xa thuyền >3000m Reset", Settings.farBoatAutoReset and "BẬT" or "TẮT", 7, function(_, valLbl)
+        Settings.farBoatAutoReset = not Settings.farBoatAutoReset
+        valLbl.Text = Settings.farBoatAutoReset and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.farBoatAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        if not Settings.farBoatAutoReset then
+            State.farBoatSince = nil
+        end
+        saveConfig()
+    end)
+
+    local _, espBoatValLbl = makeActionBtn(pageSetting, "ESP Thuyền của tôi", Settings.espBoat and "BẬT" or "TẮT", 8, function(_, valLbl)
         Settings.espBoat = not Settings.espBoat
         valLbl.Text = Settings.espBoat and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.espBoat and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         saveConfig()
     end)
 
-    local _, espIslandValLbl = makeActionBtn(pageSetting, "ESP Đảo sự kiện biển", Settings.espIsland and "BẬT" or "TẮT", 8, function(_, valLbl)
+    local _, espIslandValLbl = makeActionBtn(pageSetting, "ESP Đảo sự kiện biển", Settings.espIsland and "BẬT" or "TẮT", 9, function(_, valLbl)
         Settings.espIsland = not Settings.espIsland
         valLbl.Text = Settings.espIsland and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.espIsland and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         saveConfig()
     end)
 
-    local _, espFruitValLbl = makeActionBtn(pageSetting, "ESP Trái ác quỷ", Settings.espFruit and "BẬT" or "TẮT", 9, function(_, valLbl)
+    local _, espFruitValLbl = makeActionBtn(pageSetting, "ESP Trái ác quỷ", Settings.espFruit and "BẬT" or "TẮT", 10, function(_, valLbl)
         Settings.espFruit = not Settings.espFruit
         valLbl.Text = Settings.espFruit and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.espFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
@@ -1018,6 +1042,7 @@ pcall(function()
         grabValLbl.BackgroundColor3 = Settings.autoGrabFruit and onColor or offColor
         antiRubberValLbl.BackgroundColor3 = Settings.antiRubberReset and onColor or offColor
         lostBoatValLbl.BackgroundColor3 = Settings.lostBoatAutoReset and onColor or offColor
+        farBoatValLbl.BackgroundColor3 = Settings.farBoatAutoReset and onColor or offColor
         espBoatValLbl.BackgroundColor3 = Settings.espBoat and onColor or offColor
         espIslandValLbl.BackgroundColor3 = Settings.espIsland and onColor or offColor
         espFruitValLbl.BackgroundColor3 = Settings.espFruit and onColor or offColor
@@ -1262,7 +1287,6 @@ local function getObjContextFlags(obj)
         end
         cur = cur.Parent
     end
-    -- Check nhanh sibling header trong cùng parent/grandparent
     if not isDungeonCtx and obj.Parent then
         local siblings = obj.Parent:GetChildren()
         if #siblings <= 16 then
@@ -1313,7 +1337,6 @@ local function parseDungeonGuiObj(obj)
         or clean:find("charge", 1, true) ~= nil
         or clean:find("attempt", 1, true) ~= nil
 
-    -- 1. Kiểm tra cụm câu báo hết năng lượng / hết vé / hết lượt
     if isDungeonCtx or isBannerCtx or hasDungeonWord then
         for _, phrase in ipairs(DUNGEON_OUT_PHRASES) do
             if clean:find(phrase, 1, true) then
@@ -1323,7 +1346,6 @@ local function parseDungeonGuiObj(obj)
         end
     end
 
-    -- 2. Kiểm tra bộ đếm năng lượng / vé dạng X/Y (mẫu số <= 500 để loại thanh stamina chiến đấu)
     if not isCombatBar and (isDungeonCtx or hasDungeonWord or hasEnergyWord) then
         local a, b = clean:match("(%d+)%s*/%s*(%d+)")
         if a and b then
@@ -1355,7 +1377,6 @@ local function parseDungeonGuiObj(obj)
         end
     end
 
-    -- 3. Kiểm tra màn / tầng / wave / stage (bỏ qua text chứa blacklist)
     for _, bad in ipairs(DUNGEON_BLACKLIST) do
         if clean:find(bad, 1, true) then return end
     end
@@ -1412,7 +1433,6 @@ task.spawn(function()
     trackConn(pg.DescendantAdded:Connect(watchTextObject))
 end)
 
--- Quét thêm cả Attribute LẪN ValueBase (IntValue / NumberValue / StringValue) liên quan Dungeon
 local function checkDungeonKV(keyName, val, prevMap)
     local lk = normalizeVi(tostring(keyName))
     local num = tonumber(val)
@@ -1452,7 +1472,6 @@ local function scanAttrAndValues(container)
         if not (lk:find("dungeon", 1, true) or lk:find("raid", 1, true) or lk:find("ticket", 1, true) or lk:find("floor", 1, true)) then
             return
         end
-        local key = obj:GetFullName()
         checkDungeonKV(obj.Name, obj.Value, prevMap)
         local c1 = obj.Changed:Connect(function(newVal)
             if State.active then checkDungeonKV(obj.Name, newVal, prevMap) end
@@ -2025,7 +2044,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ANTI-RUBBERBAND ĐA ĐIỂM (BẮT LỖI GIẬT 2, 3, 4+ VỊ TRÍ) + MẤT THUYỀN 1P =====
+-- ===== MODULE: ANTI-RUBBERBAND ĐA ĐIỂM (60s) + MẤT THUYỀN 1P + XA THUYỀN >3000M =====
 local ANTI_RUBBER = {
     sampleInterval = 0.17,   -- Không trùng nhịp teleport 0.2s / 0.5s
     windowSec = 10.0,        -- Cửa sổ phân tích quỹ đạo
@@ -2042,6 +2061,7 @@ local ANTI_RUBBER = {
     cleanGraceSec = 4.0,     -- Hết giật quá 4s thì xóa bộ đếm về 0
     cooldownSec = 90,        -- Chờ 90s sau mỗi lần reset
 }
+
 local function hasNearbySeaEnemy(hrp)
     if not hrp then return false end
     for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
@@ -2060,6 +2080,14 @@ local function hasNearbySeaEnemy(hrp)
     return false
 end
 
+local function resetRubberTimer()
+    State.rubberGlitchSince = nil
+    State.rubberLastHitAt = 0
+    State.rubberLastRawEventAt = 0
+    State.rubberHitCount = 0
+    State.rubberLastCountAt = 0
+end
+
 local function doSafeReset(kind, detail)
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -2069,7 +2097,7 @@ local function doSafeReset(kind, detail)
     State.lastSelfResetAt = os.clock()
     State.lastSelfResetKind = kind or "ANTI_KICK"
     State.lastSelfResetDetail = detail or ""
-    State.rubberStrikes = 0
+    resetRubberTimer()
     table.clear(State.posHistory)
 
     pcall(function()
@@ -2103,6 +2131,13 @@ local function bindDeathWatcher(char)
             titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
             reasonText = "Reset do mất thuyền (quá 1p chưa reset - script lỗi)"
             colorCode = 15105570
+        elseif isSelfReset and State.lastSelfResetKind == "FAR_BOAT" then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
+            reasonText = "Reset do đi xa thuyền quá 3000m"
+            if State.lastSelfResetDetail ~= "" then
+                reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
+            end
+            colorCode = 15105570
         elseif State.inDungeonSession then
             titleText = "⚠️ Chết / Reset trong Dungeon"
             reasonText = "Reset trong Dungeon"
@@ -2117,14 +2152,14 @@ local function bindDeathWatcher(char)
             colorCode = 3447003
         end
 
-        -- Xóa sạch cờ thuyền và lịch sử vị trí sau khi chết để không reset oan ở kiếp mới
         State.lastSelfResetAt = 0
         State.lastSelfResetKind = ""
         State.lastSelfResetDetail = ""
         State.boatLostAt = nil
+        State.farBoatSince = nil
         State.hadBoat = false
         State.myBoat = nil
-        State.rubberStrikes = 0
+        resetRubberTimer()
         State.lastHrpRef = nil
         table.clear(State.posHistory)
 
@@ -2142,17 +2177,25 @@ trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
--- Vòng lặp theo dõi thuyền của tôi (mất thuyền > 60s tự reset; tạm nghỉ khi ở trong Dungeon)
+-- Vòng lặp theo dõi thuyền (mất thuyền > 60s hoặc đi xa thuyền > 3000m tự reset)
 task.spawn(function()
     while State.active do
         task.wait(1.0)
         if not State.active then break end
-        if State.inDungeonSession then
-            State.boatLostAt = nil
-            continue
-        end
+
         local now = os.clock()
         local found = findMyBoat()
+
+        if State.inDungeonSession then
+            if found or (State.lastDungeonFloorAt > 0 and (now - State.lastDungeonFloorAt) > 180) then
+                State.inDungeonSession = false
+            else
+                State.boatLostAt = nil
+                State.farBoatSince = nil
+                continue
+            end
+        end
+
         if found then
             local bh = found:FindFirstChildOfClass("Humanoid")
             if not bh or bh.Health > 0 then
@@ -2161,11 +2204,14 @@ task.spawn(function()
                 State.boatLostAt = nil
             elseif State.hadBoat and not State.boatLostAt then
                 State.boatLostAt = now
+                State.farBoatSince = nil
             end
         elseif State.hadBoat and not State.boatLostAt then
             State.boatLostAt = now
+            State.farBoatSince = nil
         end
 
+        -- 1. Mất thuyền quá 60s tự reset
         if Settings.lostBoatAutoReset
             and State.boatLostAt
             and (now - State.boatLostAt) >= 60
@@ -2173,22 +2219,51 @@ task.spawn(function()
             and not State.isGrabbingFruit then
             State.lastBoatAutoReset = now
             State.boatLostAt = nil
+            State.farBoatSince = nil
             State.hadBoat = false
             State.myBoat = nil
             doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
+            continue
+        end
+
+        -- 2. Đi xa thuyền quá 3000m (liên tục 3s) tự reset
+        if Settings.farBoatAutoReset
+            and not State.isGrabbingFruit
+            and State.myBoat
+            and State.myBoat.Parent
+            and not State.boatLostAt then
+            local char = player.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local boatPos = getObjectPos(State.myBoat)
+
+            if hrp and hum and hum.Health > 0 and boatPos then
+                local distM = studsToMeters((boatPos - hrp.Position).Magnitude)
+                if distM > FAR_BOAT_MAX_METERS then
+                    if not State.farBoatSince then
+                        State.farBoatSince = now
+                    elseif (now - State.farBoatSince) >= FAR_BOAT_HOLD_SEC
+                        and (now - State.lastFarBoatReset) >= 45 then
+                        State.lastFarBoatReset = now
+                        State.farBoatSince = nil
+                        State.boatLostAt = nil
+                        State.hadBoat = false
+                        State.myBoat = nil
+                        doSafeReset("FAR_BOAT", string.format("Cách thuyền %dm", distM))
+                    end
+                else
+                    State.farBoatSince = nil
+                end
+            else
+                State.farBoatSince = nil
+            end
+        else
+            State.farBoatSince = nil
         end
     end
 end)
 
 -- Vòng lặp chống giật đa điểm (chỉ reset khi giật/văng liên tục đủ 1 phút)
-local function resetRubberTimer()
-    State.rubberGlitchSince = nil
-    State.rubberLastHitAt = 0
-    State.rubberLastRawEventAt = 0
-    State.rubberHitCount = 0
-    State.rubberLastCountAt = 0
-end
-
 task.spawn(function()
     while State.active do
         task.wait(ANTI_RUBBER.sampleInterval)
@@ -2246,9 +2321,7 @@ task.spawn(function()
                 local dist = delta.Magnitude
                 local dt = math.max(hist[i].t - hist[i - 1].t, 0.05)
                 local speed = dist / dt
-                if i == #hist then
-                    latestSpeed = speed
-                end
+                if i == #hist then latestSpeed = speed end
 
                 if dist >= ANTI_RUBBER.minStepDist then
                     totalPath = totalPath + dist
@@ -2261,9 +2334,7 @@ task.spawn(function()
 
                 if dist >= ANTI_RUBBER.jumpDistMin and speed >= ANTI_RUBBER.jumpSpeedMin then
                     bigJumpCount = bigJumpCount + 1
-                    if i == #hist then
-                        isLatestJump = true
-                    end
+                    if i == #hist then isLatestJump = true end
                 end
 
                 local p = hist[i].p
@@ -2290,7 +2361,6 @@ task.spawn(function()
                 end
             end
 
-            -- Chỉ làm mới mốc sự kiện khi ngay tại nhịp hiện tại thực sự bị giật / nhảy lại cụm cũ
             if isLatestJump or (isLatestRevisit and latestSpeed >= 150) then
                 State.rubberLastRawEventAt = now
             end
