@@ -1,5 +1,5 @@
--- dnt86210 Hub - Blox Fruits Notifier (SB/TS Long-AFK Safe Edition)
--- Gồm: Stall Reset (210s) | Max Tiki (45km+90s) | Decay Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
+-- Usagi Hub - Blox Fruits Notifier (SB/TS Long-AFK Safe Edition)
+-- Gồm: Stall Reset (210s) | Max Tiki (90km+90s) | Decay Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -18,15 +18,15 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJ
 local ROLE_ID = "1584560049454579762"
 local BELI_STEP = 2000000
 local FRAG_STEP = 4000
-local STUDS_PER_METER = 7.3       -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
-local FAR_BOAT_MIN_METERS = 3000  -- Chỉ reset khi cách thuyền từ 3000m...
-local FAR_BOAT_MAX_METERS = 5000  -- ...đến 5000m (vượt quá coi như còn thuyền cũ ở xa, bỏ qua)
-local FAR_BOAT_HOLD_SEC = 3.0     -- Giữ liên tục trong vùng 3000m-5000m đủ 3s mới reset
-local LOST_BOAT_SEC = 60.0        -- Mất thuyền đủ 60s mới tự reset
-local STALL_RESET_SEC = 210.0     -- 3.5 phút không tăng Beli/Frag/SB/TS thì tự reset
-local MAX_TIKI_DIST_METERS = 45000 -- Quá 45,000m khỏi Tiki...
+local STUDS_PER_METER = 7.3        -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
+local FAR_BOAT_MIN_METERS = 3000   -- Chỉ reset khi cách thuyền từ 3000m...
+local FAR_BOAT_MAX_METERS = 5000   -- ...đến 5000m (vượt quá coi như còn thuyền cũ ở xa, bỏ qua)
+local FAR_BOAT_HOLD_SEC = 3.0      -- Giữ liên tục trong vùng 3000m-5000m đủ 3s mới reset
+local LOST_BOAT_SEC = 60.0         -- Mất thuyền đủ 60s mới tự reset
+local STALL_RESET_SEC = 210.0      -- 3.5 phút không tăng Beli/Frag/SB/TS thì tự reset
+local MAX_TIKI_DIST_METERS = 90000 -- Quá 90,000m (90km) khỏi Tiki...
 local MAX_TIKI_STALL_SEC = 90.0    -- ...mà 90s không có tài nguyên mới thì tự reset
-local DUNGEON_ENERGY_COST = 10    -- Năng lượng Dungeon 50/50, mỗi lần xài 10 (<10 là thiếu)
+local DUNGEON_ENERGY_COST = 10     -- Năng lượng Dungeon 50/50, mỗi lần xài 10 (<10 là thiếu)
 local DUNGEON_PLACE_ID = 73902483975735
 
 local SEA_PLACE_IDS = {
@@ -41,7 +41,6 @@ local CoreGui = game:GetService("CoreGui")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -370,6 +369,7 @@ local function stopScript()
     clearAllESP()
     State.isGrabbingFruit = false
     table.clear(State.posHistory)
+    table.clear(State.lastDungeonEnergyPrev)
     for _, c in ipairs(State.connections) do pcall(function() c:Disconnect() end) end
     table.clear(State.connections)
     for obj in pairs(State.textConns) do clearTextObj(obj) end
@@ -708,15 +708,17 @@ pcall(function()
     }) do
         if container then
             pcall(function()
-                local old = container:FindFirstChild("dnt86210_HubGui")
-                if old then old:Destroy() end
+                for _, guiName in ipairs({ "UsagiHub_Gui", "dnt86210_HubGui" }) do
+                    local old = container:FindFirstChild(guiName)
+                    if old then old:Destroy() end
+                end
             end)
         end
     end
 
     local parent = (gethui and gethui()) or CoreGui
     local gui = Instance.new("ScreenGui")
-    gui.Name = "dnt86210_HubGui"
+    gui.Name = "UsagiHub_Gui"
     gui.ResetOnSpawn = false
     gui.IgnoreGuiInset = true
     gui.DisplayOrder = 999
@@ -748,7 +750,7 @@ pcall(function()
     local fallbackLbl = Instance.new("TextLabel", logoBtn)
     fallbackLbl.Size = UDim2.new(1, 0, 1, 0)
     fallbackLbl.BackgroundTransparency = 1
-    fallbackLbl.Text = "dnt\n86210"
+    fallbackLbl.Text = "Usagi\nHub"
     fallbackLbl.TextColor3 = Color3.new(1, 1, 1)
     fallbackLbl.Font = Enum.Font.GothamBold
     fallbackLbl.TextSize = 9
@@ -791,7 +793,7 @@ pcall(function()
     attachDraggable(logoBtn, function() menu.Visible = not menu.Visible end)
 
     local title = Instance.new("TextLabel", topBar)
-    title.Size = UDim2.new(0, 76, 1, 0)
+    title.Size = UDim2.new(0, 82, 1, 0)
     title.BackgroundTransparency = 1
     title.Text = HUB_NAME
     title.TextColor3 = Color3.new(1, 1, 1)
@@ -801,7 +803,7 @@ pcall(function()
 
     local tabBar = Instance.new("Frame", topBar)
     tabBar.Size = UDim2.new(0, 326, 0, 26)
-    tabBar.Position = UDim2.new(0, 84, 0.5, -13)
+    tabBar.Position = UDim2.new(0, 86, 0.5, -13)
     tabBar.BackgroundTransparency = 1
 
     local closeBtn = Instance.new("TextButton", topBar)
@@ -1054,7 +1056,7 @@ pcall(function()
         saveConfig()
     end)
 
-    local _, stallValLbl = makeActionBtn(pageSetting, "Kẹt 3.5p / 45km Reset", Settings.stallAutoReset and "BẬT" or "TẮT", 8, function(_, valLbl)
+    local _, stallValLbl = makeActionBtn(pageSetting, "Kẹt 3.5p / 90km Reset", Settings.stallAutoReset and "BẬT" or "TẮT", 8, function(_, valLbl)
         Settings.stallAutoReset = not Settings.stallAutoReset
         valLbl.Text = Settings.stallAutoReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.stallAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
@@ -1207,7 +1209,7 @@ task.spawn(function()
     updateStatus()
     sendWebhook(
         "🟢 Script đã chạy! (" .. HUB_NAME .. ")",
-        "Đã bật chế độ treo SB/TS chống kẹt & chống kick.\n" .. getStatsText(),
+        "Đã bật chế độ treo SB/TS (giới hạn 90km) & chống kick.\n" .. getStatsText(),
         5763719,
         1
     )
@@ -1484,6 +1486,7 @@ local function watchTextObject(obj)
     local okSkip, shouldSkip = pcall(function()
         return obj:FindFirstAncestor("ExperienceChat") ~= nil
             or obj:FindFirstAncestor("BubbleChat") ~= nil
+            or obj:FindFirstAncestor("UsagiHub_Gui") ~= nil
             or obj:FindFirstAncestor("dnt86210_HubGui") ~= nil
             or obj:FindFirstAncestor("PlayerList") ~= nil
     end)
@@ -2048,7 +2051,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN (STALL + MAX TIKI + BOAT + DECAY ANTI-RUBBERBAND) =====
+-- ===== MODULE: RESET AN TOÀN (STALL + MAX TIKI 90KM + BOAT + DECAY ANTI-RUBBERBAND) =====
 local ANTI_RUBBER = {
     sampleInterval = 0.2,
     windowSec = 10.0,
@@ -2136,7 +2139,7 @@ local function bindDeathWatcher(char)
             colorCode = 15105570
         elseif isSelfReset and State.lastSelfResetKind == "MAX_TIKI" then
             titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
-            reasonText = "Reset do đi quá xa Tiki (>45km) không ra tài nguyên"
+            reasonText = "Reset do đi quá xa Tiki (>90km) không ra tài nguyên"
             if State.lastSelfResetDetail ~= "" then
                 reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
             end
@@ -2189,7 +2192,7 @@ trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
--- Vòng lặp theo dõi Thuyền + Stall (210s) + Max Tiki (45km & 90s)
+-- Vòng lặp theo dõi Thuyền + Stall (210s) + Max Tiki (90km & 90s)
 task.spawn(function()
     while State.active do
         task.wait(1.0)
@@ -2268,7 +2271,7 @@ task.spawn(function()
             doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
         end
 
-        -- 3. Quá xa Tiki (>45,000m) + kẹt 90s OR Kẹt không tăng Beli/Frag/SB/TS đủ 210s
+        -- 3. Quá xa Tiki (>90,000m) + kẹt 90s OR Kẹt không tăng Beli/Frag/SB/TS đủ 210s
         if not triggered and Settings.stallAutoReset and State.dataInitialized then
             local idleSec = now - State.lastProgressAt
             local tikiM = getTikiDistanceMeters()
@@ -2421,7 +2424,7 @@ end)
 local function getESPFolder()
     if State.espFolder and State.espFolder.Parent then return State.espFolder end
     local f = Instance.new("Folder")
-    f.Name = "dnt86210_ESP"
+    f.Name = "UsagiHub_ESP"
     pcall(function() f.Parent = (gethui and gethui()) or CoreGui end)
     if not f.Parent then f.Parent = player:FindFirstChild("PlayerGui") end
     State.espFolder = f
