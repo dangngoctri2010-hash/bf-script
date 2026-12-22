@@ -5,7 +5,7 @@ if env.BF_Notifier_Cleanup then
     env.BF_Notifier_Cleanup = nil
 end
 
-local HUB_NAME = "Usagi Hub-dnt"
+local HUB_NAME = "Usagi Hub"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
 local LOGO_FILE = "dnt86210_logo.jpeg"
