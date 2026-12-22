@@ -1,14 +1,10 @@
--- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband + Boat Watch + ESP
+-- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband + Boat Watch + ESP (Full Version)
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
     env.BF_Notifier_Cleanup = nil
 end
-local STUDS_PER_METER = 7.3 -- Blox Fruits: ~7.3 studs = 1m (khớp đồng hồ 13695m trên màn hình)
 
-local function studsToMeters(studs)
-    return math.floor((tonumber(studs) or 0) / STUDS_PER_METER)
-end
 local HUB_NAME = "dnt86210"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
@@ -21,6 +17,7 @@ local WEBHOOK_URL = "https://discord.com/api/webhooks/1584344686540234905/B13HtJ
 local ROLE_ID = "1584560049454579762"
 local BELI_STEP = 2000000
 local FRAG_STEP = 4000
+local STUDS_PER_METER = 7.3 -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
 
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
@@ -181,6 +178,7 @@ local lastGrabbedAt = 0
 
 local posHistory = {}
 local lastRubberReset = 0
+local rubberStrikes = 0
 local lastSelfResetAt = 0
 local lastSelfResetKind = "" -- "ANTI_KICK" | "LOST_BOAT_TIMEOUT"
 local lastSelfResetDetail = ""
@@ -291,6 +289,10 @@ end
 env.BF_Notifier_Cleanup = stopScript
 
 -- Hỗ trợ dữ liệu & định dạng
+local function studsToMeters(studs)
+    return math.floor((tonumber(studs) or 0) / STUDS_PER_METER)
+end
+
 local function getDataValue(name)
     local d = player:FindFirstChild("Data")
     local v = d and d:FindFirstChild(name)
@@ -369,7 +371,7 @@ local function getTikiDistanceText()
     if not tikiPos then
         tikiPos = TIKI_FALLBACK_POS
     end
-        return string.format("%dm", studsToMeters((tikiPos - hrp.Position).Magnitude))
+    return string.format("%dm", studsToMeters((tikiPos - hrp.Position).Magnitude))
 end
 
 -- Chu kỳ trăng 1/8 -> 8/8 (3/8 = Cận Full Moon, 4/8 = FULL MOON)
@@ -569,7 +571,6 @@ local function isBoatOwnedByMe(boat)
 end
 
 local function findMyBoat()
-    -- 1. Đang ngồi trực tiếp trên thuyền
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if hum and hum.SeatPart then
@@ -585,7 +586,6 @@ local function findMyBoat()
             end
         end
     end
-    -- 2. Nếu boat cũ vẫn còn tồn tại trong Workspace.Boats
     local boats = Workspace:FindFirstChild("Boats")
     if boats then
         if myBoat and myBoat.Parent == boats then
@@ -945,7 +945,10 @@ pcall(function()
         Settings.antiRubberReset = not Settings.antiRubberReset
         valLbl.Text = Settings.antiRubberReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        if not Settings.antiRubberReset then table.clear(posHistory) end
+        if not Settings.antiRubberReset then
+            rubberStrikes = 0
+            table.clear(posHistory)
+        end
         saveConfig()
     end)
 
@@ -1541,7 +1544,7 @@ local function grabSpawnedFruit(obj)
 
         local speed = GRAB_SPEEDS[Settings.grabSpeedIdx] or 220
         local targetPos = handle.Position + Vector3.new(0, 1.5, 0)
-        local dist = studsToMeters((pos - hrp.Position).Magnitude)
+        local dist = (targetPos - hrp.Position).Magnitude
         local duration = math.clamp(dist / speed, 0.25, 45)
 
         local tween = TweenService:Create(
@@ -1835,21 +1838,19 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ANTI-RUBBERBAND (CHẶT HƠN - LỘ RÕ MỚI RESET) =====
+-- ===== MODULE: ANTI-RUBBERBAND (CHẶT HƠN - LỘ RÕ MỚI RESET) + MẤT THUYỀN 1P =====
 local ANTI_RUBBER = {
-    windowSec = 10.0,         -- Kéo dài cửa sổ theo dõi để lọc rung lắc giao tranh
-    sampleInterval = 0.35,    -- Giảm tần suất lấy mẫu để tránh nhiễu
-    minTotalPath = 360,       -- Phải quăng giật quãng đường dài mới tính
+    windowSec = 10.0,         -- Cửa sổ theo dõi dài để lọc rung lắc giao tranh
+    sampleInterval = 0.35,    -- Chu kỳ lấy mẫu
+    minTotalPath = 360,       -- Quãng đường quăng giật tối thiểu (studs)
     maxEfficiency = 0.12,     -- Tiến thực tế rất ít so với tổng quãng đường
-    minReversals = 8,         -- Đổi ngược đầu liên tục mới coi là flapping thật
-    requiredStrikes = 3,      -- Phải dính đủ 3 nhịp liên tiếp (~1s+) mới reset
-    minStepDist = 14,         -- Bỏ qua lắc thuyền / spam skill / đẩy nhẹ
-    dotThreshold = -0.55,     -- Chỉ tính pha quay đầu gần như 180 độ
-    enemySafeRadius = 260,    -- Có Sea Beast / Terrorshark gần thì tạm hoãn reset
-    cooldownSec = 60,         -- Chờ lâu hơn sau mỗi lần reset
+    minReversals = 8,         -- Đảo ngược hướng liên tục mới coi là lỗi
+    requiredStrikes = 3,      -- Dính đủ 3 nhịp liên tiếp mới reset
+    minStepDist = 14,         -- Bỏ qua lắc thuyền / spam skill
+    dotThreshold = -0.55,     -- Chỉ tính pha quay đầu gần 180 độ
+    enemySafeRadius = 260,    -- Có SB / TS gần người thì tạm hoãn reset
+    cooldownSec = 60,         -- Chờ sau mỗi lần reset
 }
-
-local rubberStrikes = 0
 
 local function hasNearbySeaEnemy(hrp)
     if not hrp then return false end
@@ -1857,13 +1858,10 @@ local function hasNearbySeaEnemy(hrp)
         local folder = Workspace:FindFirstChild(folderName)
         if folder then
             for _, m in ipairs(folder:GetChildren()) do
-                if m:IsA("Model") then
-                    local kind = classifyEnemy(folderName, m)
-                    if kind then
-                        local pos = getObjectPos(m)
-                        if pos and (pos - hrp.Position).Magnitude <= ANTI_RUBBER.enemySafeRadius then
-                            return true
-                        end
+                if m:IsA("Model") and classifyEnemy(folderName, m) then
+                    local pos = getObjectPos(m)
+                    if pos and (pos - hrp.Position).Magnitude <= ANTI_RUBBER.enemySafeRadius then
+                        return true
                     end
                 end
             end
@@ -1872,6 +1870,119 @@ local function hasNearbySeaEnemy(hrp)
     return false
 end
 
+local function doSafeReset(kind, detail)
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+
+    resetCount = resetCount + 1
+    lastSelfResetAt = os.clock()
+    lastSelfResetKind = kind or "ANTI_KICK"
+    lastSelfResetDetail = detail or ""
+    rubberStrikes = 0
+    table.clear(posHistory)
+
+    pcall(function()
+        hum.Health = 0
+    end)
+end
+
+local function bindDeathWatcher(char)
+    if not active or not char then return end
+    local hum = char:WaitForChild("Humanoid", 10)
+    if not hum then return end
+
+    trackConn(hum.Died:Connect(function()
+        if not active then return end
+        local now = os.clock()
+        if (now - lastDeathNotifiedAt) < 3 then return end
+        lastDeathNotifiedAt = now
+
+        local isSelfReset = (now - lastSelfResetAt) <= 8
+        local boatAlive = hasAliveBoat()
+        local reasonText, titleText, colorCode
+
+        if isSelfReset and lastSelfResetKind == "ANTI_KICK" then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
+            reasonText = "Reset để anti kick"
+            if lastSelfResetDetail ~= "" then
+                reasonText = reasonText .. " (" .. lastSelfResetDetail .. ")"
+            end
+            colorCode = 15844367
+        elseif isSelfReset and lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
+            reasonText = "Reset do mất thuyền (quá 1p chưa reset - script lỗi)"
+            colorCode = 15105570
+        elseif not boatAlive then
+            titleText = "⚠️ Reset nhân vật!"
+            reasonText = "Reset do mất thuyền"
+            colorCode = 15158332
+        else
+            titleText = "👤 Reset nhân vật!"
+            reasonText = "Reset do chủ reset"
+            colorCode = 3447003
+        end
+
+        lastSelfResetAt = 0
+        lastSelfResetKind = ""
+        lastSelfResetDetail = ""
+        boatLostAt = nil
+
+        sendWebhook(
+            titleText,
+            string.format("📌 **Lý do:** %s\n%s", reasonText, getStatsText()),
+            colorCode,
+            Mode.Reset
+        )
+    end))
+end
+
+if player.Character then
+    task.spawn(bindDeathWatcher, player.Character)
+end
+trackConn(player.CharacterAdded:Connect(function(char)
+    task.spawn(bindDeathWatcher, char)
+end))
+
+-- Vòng lặp theo dõi thuyền của tôi (mất thuyền quá 60s -> tự reset nếu bật trong Setting)
+task.spawn(function()
+    while active do
+        task.wait(1.0)
+        if not active then break end
+        local now = os.clock()
+        local found = findMyBoat()
+        if found then
+            local bh = found:FindFirstChildOfClass("Humanoid")
+            if not bh or bh.Health > 0 then
+                myBoat = found
+                hadBoat = true
+                boatLostAt = nil
+            else
+                if hadBoat and not boatLostAt then
+                    boatLostAt = now
+                end
+            end
+        else
+            if hadBoat and not boatLostAt then
+                boatLostAt = now
+            end
+        end
+
+        if Settings.lostBoatAutoReset
+            and boatLostAt
+            and (now - boatLostAt) >= 60
+            and (now - lastBoatAutoReset) >= 45
+            and not isGrabbingFruit then
+            lastBoatAutoReset = now
+            boatLostAt = nil
+            hadBoat = false
+            myBoat = nil
+            doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
+        end
+    end
+end)
+
+-- Vòng lặp chống giật Anti-Rubberband (chặt hơn)
 task.spawn(function()
     while active do
         task.wait(ANTI_RUBBER.sampleInterval)
@@ -2016,7 +2127,7 @@ task.spawn(function()
             if Settings.espBoat and myBoat and myBoat.Parent then
                 local pos = getObjectPos(myBoat)
                 if pos then
-                    local dist = math.floor((pos - hrp.Position).Magnitude)
+                    local dist = studsToMeters((pos - hrp.Position).Magnitude)
                     updateESPItem(myBoat, string.format("⛵ Thuyền của tôi [%dm]", dist), Color3.fromRGB(90, 200, 255))
                     keepSet[myBoat] = true
                 end
@@ -2030,7 +2141,7 @@ task.spawn(function()
                         local pos = getObjectPos(obj)
                         if pos then
                             local meta = ISLAND_META[key]
-                           local dist = studsToMeters((pos - hrp.Position).Magnitude)
+                            local dist = studsToMeters((pos - hrp.Position).Magnitude)
                             updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, dist), Color3.fromRGB(255, 220, 75))
                             keepSet[obj] = true
                         end
