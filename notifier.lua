@@ -1,11 +1,11 @@
--- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband + Boat Watch + ESP (Full Version)
+-- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband (Multi-Point) + Dungeon Fix + Boat Watch + ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
     env.BF_Notifier_Cleanup = nil
 end
 
-local HUB_NAME = "Usagi Hub"
+local HUB_NAME = "Usagi"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
 local LOGO_FILE = "dnt86210_logo.jpeg"
@@ -147,148 +147,169 @@ if Settings.autoExecute then
     setupQueueOnTeleport()
 end
 
--- Trạng thái toàn cục
-local active = true
-local connections = {}
-local textConns = {}
-local entityConns = {}
-local watchedContainers = {}
-local watchedFolders = {}
-local guiRef = nil
-local statusLblRef = nil
-local applyVisualsRef = nil
+-- Gom toàn bộ trạng thái vào 1 bảng để gọn và tránh chạm giới hạn local Luau
+local State = {
+    active = true,
+    connections = {},
+    textConns = {},
+    entityConns = {},
+    valueConns = {},
+    watchedContainers = {},
+    watchedFolders = {},
+    guiRef = nil,
+    statusLblRef = nil,
+    applyVisualsRef = nil,
 
-local sbCount, tsCount = 0, 0
-local dungeonCount, currentFloor = 0, 0
-local inDungeonSession = false
-local isCurrentlyNight = false
-local lastMoonAlertPhase = nil
+    sbCount = 0,
+    tsCount = 0,
+    dungeonCount = 0,
+    currentFloor = 0,
+    inDungeonSession = false,
+    lastDungeonFloorAt = 0,
+    lastDungeonEnergyText = "",
+    lastDungeonEnergyPrev = {},
+    dungeonUiSeen = false,
 
-local notifiedHeldFruits = {}
-local spawnedFruitCooldown = {}
-local grabCooldown = {}
-local activeIslands = {}
-local activeEntities = {}
+    isCurrentlyNight = false,
+    lastMoonAlertPhase = nil,
 
-local isGrabbingFruit = false
-local activeGrabTween = nil
-local grabBodyVel = nil
-local grabSavedCollide = {}
-local lastGrabbedAt = 0
+    notifiedHeldFruits = {},
+    spawnedFruitCooldown = {},
+    grabCooldown = {},
+    activeIslands = {},
+    activeEntities = {},
 
-local posHistory = {}
-local lastRubberReset = 0
-local rubberStrikes = 0
-local lastSelfResetAt = 0
-local lastSelfResetKind = "" -- "ANTI_KICK" | "LOST_BOAT_TIMEOUT"
-local lastSelfResetDetail = ""
-local lastDeathNotifiedAt = 0
-local resetCount = 0
+    isGrabbingFruit = false,
+    activeGrabTween = nil,
+    grabBodyVel = nil,
+    grabSavedCollide = {},
+    lastGrabbedAt = 0,
 
--- Theo dõi thuyền của tôi
-local myBoat = nil
-local hadBoat = false
-local boatLostAt = nil
-local lastBoatAutoReset = 0
+    posHistory = {},
+    lastHrpRef = nil,
+    lastRubberReset = 0,
+    rubberStrikes = 0,
+    lastSelfResetAt = 0,
+    lastSelfResetKind = "",
+    lastSelfResetDetail = "",
+    lastDeathNotifiedAt = 0,
+    resetCount = 0,
 
--- ESP cache
-local espFolder = nil
-local espObjects = {} -- [instance] = BillboardGui
+    myBoat = nil,
+    hadBoat = false,
+    boatLostAt = nil,
+    lastBoatAutoReset = 0,
 
-local lastKillReport = 0
-local lastEnergyAlert = 0
-local lastCheckClick = 0
-local lastCopyClick = 0
-local sentDisconnect = false
+    espFolder = nil,
+    espObjects = {},
 
-local dataInitialized = false
-local lastBeli, lastFrag = 0, 0
-local lastBM, lastFM = 0, 0
+    lastKillReport = 0,
+    lastEnergyAlert = 0,
+    lastCheckClick = 0,
+    lastCopyClick = 0,
+    sentDisconnect = false,
+
+    dataInitialized = false,
+    lastBeli = 0,
+    lastFrag = 0,
+    lastBM = 0,
+    lastFM = 0,
+
+    tikiCachedPos = nil,
+    tikiLastScanAt = 0,
+}
 
 local function trackConn(conn)
     if conn then
-        table.insert(connections, conn)
+        table.insert(State.connections, conn)
     end
     return conn
 end
 
 local function clearTextObj(obj)
-    local list = textConns[obj]
+    local list = State.textConns[obj]
     if list then
         for _, c in ipairs(list) do
             pcall(function() c:Disconnect() end)
         end
-        textConns[obj] = nil
+        State.textConns[obj] = nil
+    end
+end
+
+local function clearValueObj(obj)
+    local list = State.valueConns[obj]
+    if list then
+        for _, c in ipairs(list) do
+            pcall(function() c:Disconnect() end)
+        end
+        State.valueConns[obj] = nil
     end
 end
 
 local function clearEntity(m)
-    local list = entityConns[m]
+    local list = State.entityConns[m]
     if list then
         for _, c in ipairs(list) do
             pcall(function() c:Disconnect() end)
         end
-        entityConns[m] = nil
+        State.entityConns[m] = nil
     end
-    activeEntities[m] = nil
+    State.activeEntities[m] = nil
 end
 
 local function cleanupGrabState()
-    if activeGrabTween then
-        pcall(function() activeGrabTween:Cancel() end)
-        activeGrabTween = nil
+    if State.activeGrabTween then
+        pcall(function() State.activeGrabTween:Cancel() end)
+        State.activeGrabTween = nil
     end
-    if grabBodyVel then
-        pcall(function() grabBodyVel:Destroy() end)
-        grabBodyVel = nil
+    if State.grabBodyVel then
+        pcall(function() State.grabBodyVel:Destroy() end)
+        State.grabBodyVel = nil
     end
-    for part, orig in pairs(grabSavedCollide) do
+    for part, orig in pairs(State.grabSavedCollide) do
         if part and part.Parent then
             pcall(function() part.CanCollide = orig end)
         end
     end
-    table.clear(grabSavedCollide)
+    table.clear(State.grabSavedCollide)
 end
 
 local function clearAllESP()
-    for target, bb in pairs(espObjects) do
+    for target, bb in pairs(State.espObjects) do
         pcall(function() bb:Destroy() end)
-        espObjects[target] = nil
+        State.espObjects[target] = nil
     end
-    if espFolder then
-        pcall(function() espFolder:Destroy() end)
-        espFolder = nil
+    if State.espFolder then
+        pcall(function() State.espFolder:Destroy() end)
+        State.espFolder = nil
     end
 end
 
 local function stopScript()
-    if not active then return end
-    active = false
+    if not State.active then return end
+    State.active = false
     cleanupGrabState()
     clearAllESP()
-    isGrabbingFruit = false
-    table.clear(posHistory)
-    for _, c in ipairs(connections) do
+    State.isGrabbingFruit = false
+    table.clear(State.posHistory)
+    for _, c in ipairs(State.connections) do
         pcall(function() c:Disconnect() end)
     end
-    table.clear(connections)
-    for obj in pairs(textConns) do
-        clearTextObj(obj)
-    end
-    for m in pairs(entityConns) do
-        clearEntity(m)
-    end
-    table.clear(watchedContainers)
-    table.clear(watchedFolders)
-    if guiRef then
-        pcall(function() guiRef:Destroy() end)
-        guiRef = nil
+    table.clear(State.connections)
+    for obj in pairs(State.textConns) do clearTextObj(obj) end
+    for obj in pairs(State.valueConns) do clearValueObj(obj) end
+    for m in pairs(State.entityConns) do clearEntity(m) end
+    table.clear(State.watchedContainers)
+    table.clear(State.watchedFolders)
+    if State.guiRef then
+        pcall(function() State.guiRef:Destroy() end)
+        State.guiRef = nil
     end
     env.BF_Notifier_Cleanup = nil
 end
 env.BF_Notifier_Cleanup = stopScript
 
--- Hỗ trợ dữ liệu & định dạng
+-- Tiện ích dữ liệu & định dạng
 local function studsToMeters(studs)
     return math.floor((tonumber(studs) or 0) / STUDS_PER_METER)
 end
@@ -336,7 +357,6 @@ local function getDistanceText(obj)
     return ""
 end
 
--- Tọa độ dự phòng Tiki Outpost (Sea 3) nếu chưa tìm thấy object trong map
 local TIKI_FALLBACK_POS = Vector3.new(-16218, 9, 445)
 
 local function getTikiDistanceText()
@@ -344,34 +364,34 @@ local function getTikiDistanceText()
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if not hrp then return "Không rõ" end
 
-    local tikiPos = nil
-    local wo = Workspace:FindFirstChild("_WorldOrigin")
-    local locs = wo and wo:FindFirstChild("Locations")
-    if locs then
-        for _, v in ipairs(locs:GetChildren()) do
-            local n = string.lower(v.Name)
-            if n:find("tiki") then
-                tikiPos = getObjectPos(v)
-                if tikiPos then break end
-            end
-        end
-    end
-    if not tikiPos then
-        local mapF = Workspace:FindFirstChild("Map")
-        if mapF then
-            for _, v in ipairs(mapF:GetChildren()) do
-                local n = string.lower(v.Name)
-                if n:find("tiki") then
-                    tikiPos = getObjectPos(v)
-                    if tikiPos then break end
+    local now = os.clock()
+    if not State.tikiCachedPos or (now - State.tikiLastScanAt) >= 10 then
+        State.tikiLastScanAt = now
+        local foundPos = nil
+        local wo = Workspace:FindFirstChild("_WorldOrigin")
+        local locs = wo and wo:FindFirstChild("Locations")
+        if locs then
+            for _, v in ipairs(locs:GetChildren()) do
+                if string.lower(v.Name):find("tiki", 1, true) then
+                    foundPos = getObjectPos(v)
+                    if foundPos then break end
                 end
             end
         end
+        if not foundPos then
+            local mapF = Workspace:FindFirstChild("Map")
+            if mapF then
+                for _, v in ipairs(mapF:GetChildren()) do
+                    if string.lower(v.Name):find("tiki", 1, true) then
+                        foundPos = getObjectPos(v)
+                        if foundPos then break end
+                    end
+                end
+            end
+        end
+        State.tikiCachedPos = foundPos or TIKI_FALLBACK_POS
     end
-    if not tikiPos then
-        tikiPos = TIKI_FALLBACK_POS
-    end
-    return string.format("%dm", studsToMeters((tikiPos - hrp.Position).Magnitude))
+    return string.format("%dm", studsToMeters((State.tikiCachedPos - hrp.Position).Magnitude))
 end
 
 -- Chu kỳ trăng 1/8 -> 8/8 (3/8 = Cận Full Moon, 4/8 = FULL MOON)
@@ -404,27 +424,28 @@ local function getMoonState()
 end
 
 local function getStatsText()
-    local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
+    local floorText = State.currentFloor > 0 and tostring(State.currentFloor) or "-"
     local _, moonText = getMoonState()
+    local energyLine = State.lastDungeonEnergyText ~= "" and ("\n⚡ NL Dungeon: **" .. State.lastDungeonEnergyText .. "**") or ""
     return string.format(
-        "👤 Nhân vật: **%s**\n📍 Cách Tiki Outpost: **%s**\n🌙 Đêm: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
-        player.Name, getTikiDistanceText(), moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
+        "👤 Nhân vật: **%s**\n📍 Cách Tiki Outpost: **%s**\n🌙 Đêm: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)%s\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
+        player.Name, getTikiDistanceText(), moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), State.dungeonCount, floorText, energyLine, State.sbCount, State.tsCount
     )
 end
 
 local function updateStatus()
-    if statusLblRef and statusLblRef.Parent then
-        local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Màn -"
+    if State.statusLblRef and State.statusLblRef.Parent then
+        local fTxt = State.currentFloor > 0 and ("Màn " .. State.currentFloor) or "Màn -"
         local _, _, moonShort = getMoonState()
-        statusLblRef.Text = string.format(
+        State.statusLblRef.Text = string.format(
             "Đêm: %s • Tiki: %s • SB: %d • TS: %d • DG: %d (%s)",
-            moonShort, getTikiDistanceText(), sbCount, tsCount, dungeonCount, fTxt
+            moonShort, getTikiDistanceText(), State.sbCount, State.tsCount, State.dungeonCount, fTxt
         )
     end
 end
 
 local function sendWebhook(title, desc, color, modeVal, sync)
-    if not active or not req or modeVal == 0 then return end
+    if not State.active or not req or modeVal == 0 then return end
     local shouldTag = (modeVal == 2 and ROLE_ID ~= "")
     local payload = {
         allowed_mentions = shouldTag and { roles = { ROLE_ID } } or { parse = {} },
@@ -474,19 +495,19 @@ local function applyLogoAsync(btn, fallbackLbl)
             local body = ok and res and (res.Body or res.body)
             if body and #body > 0 and pcall(function() writefile(LOGO_FILE, body) end) then
                 local got, asset = pcall(customAsset, LOGO_FILE)
-                if got and asset and asset ~= "" and active and btn.Parent then
+                if got and asset and asset ~= "" and State.active and btn.Parent then
                     btn.Image = asset
                     btn.ScaleType = Enum.ScaleType.Crop
                     loaded = true
                 end
             end
         end
-        if not loaded and LOGO_IMAGE_ID ~= "" and active and btn.Parent then
+        if not loaded and LOGO_IMAGE_ID ~= "" and State.active and btn.Parent then
             btn.Image = LOGO_IMAGE_ID
             btn.ScaleType = Enum.ScaleType.Crop
             loaded = true
         end
-        if loaded and active and fallbackLbl and fallbackLbl.Parent then
+        if loaded and State.active and fallbackLbl and fallbackLbl.Parent then
             fallbackLbl.Visible = false
         end
     end)
@@ -505,11 +526,7 @@ local function makeRainbowSeq()
 end
 
 local function attachDraggable(obj, onTap)
-    local dragging = false
-    local moved = false
-    local dragInput = nil
-    local startPos = nil
-    local startObjPos = nil
+    local dragging, moved, dragInput, startPos, startObjPos = false, false, nil, nil, nil
 
     trackConn(obj.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -523,18 +540,14 @@ local function attachDraggable(obj, onTap)
     end))
 
     trackConn(UserInputService.InputChanged:Connect(function(input)
-        if not dragging or not active then return end
+        if not dragging or not State.active then return end
         if input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement then
             local delta = input.Position - startPos
-            if delta.Magnitude > 8 then
-                moved = true
-            end
+            if delta.Magnitude > 8 then moved = true end
             if moved then
                 obj.Position = UDim2.new(
-                    startObjPos.X.Scale,
-                    startObjPos.X.Offset + delta.X,
-                    startObjPos.Y.Scale,
-                    startObjPos.Y.Offset + delta.Y
+                    startObjPos.X.Scale, startObjPos.X.Offset + delta.X,
+                    startObjPos.Y.Scale, startObjPos.Y.Offset + delta.Y
                 )
             end
         end
@@ -545,9 +558,7 @@ local function attachDraggable(obj, onTap)
             local wasTap = not moved
             dragging = false
             dragInput = nil
-            if wasTap and onTap then
-                onTap()
-            end
+            if wasTap and onTap then onTap() end
         end
     end))
 end
@@ -561,40 +572,24 @@ local function isBoatOwnedByMe(boat)
         if owner:IsA("StringValue") and owner.Value == player.Name then return true end
     end
     local ownerAttr = boat:GetAttribute("Owner")
-    if ownerAttr == player.Name or ownerAttr == player.UserId then
-        return true
-    end
-    if boat.Name:find(player.Name) then
-        return true
-    end
+    if ownerAttr == player.Name or ownerAttr == player.UserId then return true end
+    if boat.Name:find(player.Name, 1, true) then return true end
     return false
 end
 
 local function findMyBoat()
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if hum and hum.SeatPart then
-        local seat = hum.SeatPart
-        local boats = Workspace:FindFirstChild("Boats")
-        if boats and seat:IsDescendantOf(boats) then
-            local cur = seat
-            while cur and cur.Parent ~= boats do
-                cur = cur.Parent
-            end
-            if cur then
-                return cur
-            end
-        end
-    end
     local boats = Workspace:FindFirstChild("Boats")
+    if hum and hum.SeatPart and boats and hum.SeatPart:IsDescendantOf(boats) then
+        local cur = hum.SeatPart
+        while cur and cur.Parent ~= boats do cur = cur.Parent end
+        if cur then return cur end
+    end
     if boats then
-        if myBoat and myBoat.Parent == boats then
-            return myBoat
-        end
+        if State.myBoat and State.myBoat.Parent == boats then return State.myBoat end
         for _, b in ipairs(boats:GetChildren()) do
-            if isBoatOwnedByMe(b) then
-                return b
-            end
+            if isBoatOwnedByMe(b) then return b end
         end
     end
     return nil
@@ -633,7 +628,7 @@ pcall(function()
     if not pcall(function() gui.Parent = parent end) or not gui.Parent then
         gui.Parent = player:WaitForChild("PlayerGui")
     end
-    guiRef = gui
+    State.guiRef = gui
 
     local logoBtn = Instance.new("ImageButton")
     logoBtn.Name = "ToggleLogo"
@@ -686,23 +681,18 @@ pcall(function()
 
     local rot = 0
     trackConn(RunService.RenderStepped:Connect(function(dt)
-        if not active then return end
+        if not State.active then return end
         rot = (rot + dt * 130) % 360
         logoGrad.Rotation = rot
-        if menu.Visible then
-            menuGrad.Rotation = rot
-        end
+        if menu.Visible then menuGrad.Rotation = rot end
     end))
 
     local topBar = Instance.new("Frame", menu)
     topBar.Size = UDim2.new(1, -16, 0, 32)
     topBar.Position = UDim2.new(0, 8, 0, 8)
     topBar.BackgroundTransparency = 1
-
     attachDraggable(topBar)
-    attachDraggable(logoBtn, function()
-        menu.Visible = not menu.Visible
-    end)
+    attachDraggable(logoBtn, function() menu.Visible = not menu.Visible end)
 
     local title = Instance.new("TextLabel", topBar)
     title.Size = UDim2.new(0, 76, 1, 0)
@@ -751,6 +741,8 @@ pcall(function()
         p.CanvasSize = UDim2.new(0, 0, 0, 0)
         p.AutomaticCanvasSize = Enum.AutomaticSize.Y
         p.Visible = false
+        local pad = Instance.new("UIPadding", p)
+        pad.PaddingRight = UDim.new(0, 6)
         local grid = Instance.new("UIGridLayout", p)
         grid.CellSize = UDim2.new(0.49, -3, 0, 42)
         grid.CellPadding = UDim2.new(0, 8, 0, 7)
@@ -764,9 +756,7 @@ pcall(function()
     local pageFruit = createPage("Fruit")
     local pageSetting = createPage("Setting")
 
-    local triUpdaters = {}
-    local actionBtns = {}
-    local accentBadges = {}
+    local triUpdaters, actionBtns, accentBadges = {}, {}, {}
 
     local function applyModeStyle(btn, badge, dot, m)
         local th = THEMES[Settings.themeIdx] or THEMES[1]
@@ -788,8 +778,8 @@ pcall(function()
         end
     end
 
-    local function makeTriBtn(parent, labelText, key, order)
-        local btn = Instance.new("TextButton", parent)
+    local function makeTriBtn(parentFrame, labelText, key, order)
+        local btn = Instance.new("TextButton", parentFrame)
         btn.LayoutOrder = order
         btn.AutoButtonColor = false
         btn.Text = ""
@@ -830,9 +820,9 @@ pcall(function()
         end)
     end
 
-    local function makeActionBtn(parent, labelText, initVal, order, onClick)
+    local function makeActionBtn(parentFrame, labelText, initVal, order, onClick)
         local th = THEMES[Settings.themeIdx] or THEMES[1]
-        local btn = Instance.new("TextButton", parent)
+        local btn = Instance.new("TextButton", parentFrame)
         btn.LayoutOrder = order
         btn.BackgroundColor3 = th.btnOff
         btn.AutoButtonColor = false
@@ -847,7 +837,7 @@ pcall(function()
         lbl.Text = labelText
         lbl.TextColor3 = Color3.fromRGB(240, 243, 255)
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 9.5
+        lbl.TextSize = 9
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.TextTruncate = Enum.TextTruncate.AtEnd
 
@@ -886,7 +876,7 @@ pcall(function()
         valLbl.BackgroundColor3 = Settings.autoGrabFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         if not Settings.autoGrabFruit then
             cleanupGrabState()
-            isGrabbingFruit = false
+            State.isGrabbingFruit = false
         end
         saveConfig()
     end)
@@ -910,7 +900,7 @@ pcall(function()
     local _, themeValLbl = makeActionBtn(pageSetting, "Màu giao diện", (THEMES[Settings.themeIdx] or THEMES[1]).name, 2, function(_, valLbl)
         Settings.themeIdx = (Settings.themeIdx % #THEMES) + 1
         valLbl.Text = THEMES[Settings.themeIdx].name
-        if applyVisualsRef then applyVisualsRef() end
+        if State.applyVisualsRef then State.applyVisualsRef() end
         saveConfig()
     end)
     table.insert(accentBadges, themeValLbl)
@@ -918,21 +908,21 @@ pcall(function()
     local _, scaleValLbl = makeActionBtn(pageSetting, "Độ to / nhỏ UI", string.format("%.0f%%", (SCALES[Settings.scaleIdx] or 1) * 100), 3, function(_, valLbl)
         Settings.scaleIdx = (Settings.scaleIdx % #SCALES) + 1
         valLbl.Text = string.format("%.0f%%", SCALES[Settings.scaleIdx] * 100)
-        if applyVisualsRef then applyVisualsRef() end
+        if State.applyVisualsRef then State.applyVisualsRef() end
         saveConfig()
     end)
     table.insert(accentBadges, scaleValLbl)
 
     local _, svvValLbl = makeActionBtn(pageSetting, "Link SVV (Copy)", "COPY", 4, function(_, valLbl)
         local now = os.clock()
-        if (now - lastCopyClick) < 2 then return end
-        lastCopyClick = now
+        if (now - State.lastCopyClick) < 2 then return end
+        State.lastCopyClick = now
         local ok = copyToClipboard(PRIVATE_SERVER_LINK)
         valLbl.Text = ok and "ĐÃ COPY" or "LỖI CLIP"
         valLbl.BackgroundColor3 = ok and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(185, 65, 55)
         sendWebhook("🔗 Link Private Server", "Link SVV: " .. PRIVATE_SERVER_LINK .. "\n" .. getStatsText(), 3447003, 1)
         task.delay(1.8, function()
-            if active and valLbl.Parent then
+            if State.active and valLbl.Parent then
                 local th = THEMES[Settings.themeIdx] or THEMES[1]
                 valLbl.Text = "COPY"
                 valLbl.BackgroundColor3 = th.accent
@@ -946,8 +936,8 @@ pcall(function()
         valLbl.Text = Settings.antiRubberReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         if not Settings.antiRubberReset then
-            rubberStrikes = 0
-            table.clear(posHistory)
+            State.rubberStrikes = 0
+            table.clear(State.posHistory)
         end
         saveConfig()
     end)
@@ -993,7 +983,7 @@ pcall(function()
     statusLbl.TextSize = 9
     statusLbl.TextXAlignment = Enum.TextXAlignment.Left
     statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    statusLblRef = statusLbl
+    State.statusLblRef = statusLbl
     updateStatus()
 
     local checkBtn = Instance.new("TextButton", footer)
@@ -1020,30 +1010,23 @@ pcall(function()
     local function applyVisuals()
         local th = THEMES[Settings.themeIdx] or THEMES[1]
         local sc = SCALES[Settings.scaleIdx] or 1
+        local onColor, offColor = Color3.fromRGB(46, 165, 95), Color3.fromRGB(130, 52, 60)
         menu.BackgroundColor3 = th.bg
         menuScale.Scale = sc
         logoScale.Scale = sc
-        autoValLbl.BackgroundColor3 = Settings.autoExecute and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        grabValLbl.BackgroundColor3 = Settings.autoGrabFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        antiRubberValLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        lostBoatValLbl.BackgroundColor3 = Settings.lostBoatAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        espBoatValLbl.BackgroundColor3 = Settings.espBoat and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        espIslandValLbl.BackgroundColor3 = Settings.espIsland and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        espFruitValLbl.BackgroundColor3 = Settings.espFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        for _, b in ipairs(actionBtns) do
-            b.BackgroundColor3 = th.btnOff
-        end
-        for _, badge in ipairs(accentBadges) do
-            badge.BackgroundColor3 = th.accent
-        end
-        for k, b in pairs(tabBtns) do
-            b.BackgroundColor3 = (k == activeTabName) and th.accent or th.btnOff
-        end
-        for _, fn in ipairs(triUpdaters) do
-            fn()
-        end
+        autoValLbl.BackgroundColor3 = Settings.autoExecute and onColor or offColor
+        grabValLbl.BackgroundColor3 = Settings.autoGrabFruit and onColor or offColor
+        antiRubberValLbl.BackgroundColor3 = Settings.antiRubberReset and onColor or offColor
+        lostBoatValLbl.BackgroundColor3 = Settings.lostBoatAutoReset and onColor or offColor
+        espBoatValLbl.BackgroundColor3 = Settings.espBoat and onColor or offColor
+        espIslandValLbl.BackgroundColor3 = Settings.espIsland and onColor or offColor
+        espFruitValLbl.BackgroundColor3 = Settings.espFruit and onColor or offColor
+        for _, b in ipairs(actionBtns) do b.BackgroundColor3 = th.btnOff end
+        for _, badge in ipairs(accentBadges) do badge.BackgroundColor3 = th.accent end
+        for k, b in pairs(tabBtns) do b.BackgroundColor3 = (k == activeTabName) and th.accent or th.btnOff end
+        for _, fn in ipairs(triUpdaters) do fn() end
     end
-    applyVisualsRef = applyVisuals
+    State.applyVisualsRef = applyVisuals
 
     local function selectTab(name)
         activeTabName = name
@@ -1073,30 +1056,30 @@ pcall(function()
     closeBtn.MouseButton1Click:Connect(function() menu.Visible = false end)
     checkBtn.MouseButton1Click:Connect(function()
         local now = os.clock()
-        if (now - lastCheckClick) < 1.5 then return end
-        lastCheckClick = now
+        if (now - State.lastCheckClick) < 1.5 then return end
+        State.lastCheckClick = now
         sendWebhook("📊 Check thông số (" .. HUB_NAME .. ")", getStatsText(), 65535, 1)
         checkBtn.Text = "ĐÃ GỬI"
         task.delay(1.2, function()
-            if active and checkBtn.Parent then checkBtn.Text = "CHECK" end
+            if State.active and checkBtn.Parent then checkBtn.Text = "CHECK" end
         end)
     end)
     stopBtn.MouseButton1Click:Connect(stopScript)
 end)
 
--- Chờ Data tải xong trước khi gửi báo khởi động & đồng bộ Beli/Fragments
+-- Chờ Data tải xong
 task.spawn(function()
     local waited = 0
-    while active and not hasDataLoaded() and waited < 20 do
+    while State.active and not hasDataLoaded() and waited < 20 do
         task.wait(0.5)
         waited = waited + 0.5
     end
-    if not active then return end
-    lastBeli = getDataValue("Beli")
-    lastFrag = getDataValue("Fragments")
-    lastBM = math.floor(lastBeli / BELI_STEP)
-    lastFM = math.floor(lastFrag / FRAG_STEP)
-    dataInitialized = true
+    if not State.active then return end
+    State.lastBeli = getDataValue("Beli")
+    State.lastFrag = getDataValue("Fragments")
+    State.lastBM = math.floor(State.lastBeli / BELI_STEP)
+    State.lastFM = math.floor(State.lastFrag / FRAG_STEP)
+    State.dataInitialized = true
     updateStatus()
     sendWebhook(
         "🟢 Script đã chạy! (" .. HUB_NAME .. ")",
@@ -1106,15 +1089,15 @@ task.spawn(function()
     )
 end)
 
--- Theo dõi Đêm & Moon
+-- Theo dõi Đêm & Moon (tôn trọng công tắc Mode.Island)
 local function evaluateMoonAlert()
     local phase, _, _, isFull, isNearFull = getMoonState()
-    if phase and lastMoonAlertPhase ~= phase then
+    if phase and State.lastMoonAlertPhase ~= phase then
         if isFull then
-            lastMoonAlertPhase = phase
-            sendWebhook("🌕 FULL MOON (4/8)!", "Trăng tròn đã lên, tranh thủ làm sự kiện.\n" .. getStatsText(), 16766720, 2)
+            State.lastMoonAlertPhase = phase
+            sendWebhook("🌕 FULL MOON (4/8)!", "Trăng tròn đã lên, tranh thủ làm sự kiện.\n" .. getStatsText(), 16766720, Mode.Island)
         elseif isNearFull then
-            lastMoonAlertPhase = phase
+            State.lastMoonAlertPhase = phase
             sendWebhook("🌖 Cận Full Moon (3/8)!", "Đêm kế tiếp sẽ là Full Moon (4/8).\n" .. getStatsText(), 15844367, Mode.Island)
         end
     end
@@ -1122,38 +1105,58 @@ end
 
 task.spawn(function()
     task.wait(1.5)
-    if not active then return end
-    local t0 = Lighting.ClockTime
-    if t0 >= 18 or t0 < 6 then
-        isCurrentlyNight = true
-        updateStatus()
-        evaluateMoonAlert()
-    end
-    while active do
-        task.wait(2)
-        if not active then break end
+    while State.active do
         local t = Lighting.ClockTime
         local nightNow = (t >= 18 or t < 6)
-        if nightNow and not isCurrentlyNight then
-            isCurrentlyNight = true
-            updateStatus()
+        if nightNow then
+            if not State.isCurrentlyNight then
+                State.isCurrentlyNight = true
+            end
             evaluateMoonAlert()
-        elseif not nightNow and isCurrentlyNight then
-            isCurrentlyNight = false
-            lastMoonAlertPhase = nil
-            updateStatus()
+        elseif State.isCurrentlyNight then
+            State.isCurrentlyNight = false
+            State.lastMoonAlertPhase = nil
         end
         updateStatus()
+        task.wait(2)
     end
 end)
 
--- Dungeon tracker
+-- ===== MODULE: DUNGEON TRACKER (FIX RICH TEXT, TIẾNG VIỆT HOA, NGỮ CẢNH CHA, VALUEBASE) =====
+local VI_UPPER_MAP = {
+    { "Đ", "đ" },
+    { "À", "à" }, { "Á", "á" }, { "Ả", "ả" }, { "Ã", "ã" }, { "Ạ", "ạ" },
+    { "Ă", "ă" }, { "Ắ", "ắ" }, { "Ằ", "ằ" }, { "Ẳ", "ẳ" }, { "Ẵ", "ẵ" }, { "Ặ", "ặ" },
+    { "Â", "â" }, { "Ấ", "ấ" }, { "Ầ", "ầ" }, { "Ẩ", "ẩ" }, { "Ẫ", "ẫ" }, { "Ậ", "ậ" },
+    { "È", "è" }, { "É", "é" }, { "Ẻ", "ẻ" }, { "Ẽ", "ẽ" }, { "Ẹ", "ẹ" },
+    { "Ê", "ê" }, { "Ế", "ế" }, { "Ề", "ề" }, { "Ể", "ể" }, { "Ễ", "ễ" }, { "Ệ", "ệ" },
+    { "Ì", "ì" }, { "Í", "í" }, { "Ỉ", "ỉ" }, { "Ĩ", "ĩ" }, { "Ị", "ị" },
+    { "Ò", "ò" }, { "Ó", "ó" }, { "Ỏ", "ỏ" }, { "Õ", "õ" }, { "Ọ", "ọ" },
+    { "Ô", "ô" }, { "Ố", "ố" }, { "Ồ", "ồ" }, { "Ổ", "ổ" }, { "Ỗ", "ỗ" }, { "Ộ", "ộ" },
+    { "Ơ", "ơ" }, { "Ớ", "ớ" }, { "Ờ", "ờ" }, { "Ở", "ở" }, { "Ỡ", "ỡ" }, { "Ợ", "ợ" },
+    { "Ù", "ù" }, { "Ú", "ú" }, { "Ủ", "ủ" }, { "Ũ", "ũ" }, { "Ụ", "ụ" },
+    { "Ư", "ư" }, { "Ứ", "ứ" }, { "Ừ", "ừ" }, { "Ử", "ử" }, { "Ữ", "ữ" }, { "Ự", "ự" },
+    { "Ỳ", "ỳ" }, { "Ý", "ý" }, { "Ỷ", "ỷ" }, { "Ỹ", "ỹ" }, { "Ỵ", "ỵ" },
+}
+
+local function normalizeVi(raw)
+    if type(raw) ~= "string" then return "" end
+    local s = (raw:gsub("<[^>]->", " "))
+    s = (s:gsub("%s+", " "))
+    s = (s:gsub("^%s+", "")):gsub("%s+$", "")
+    s = string.lower(s)
+    for _, pair in ipairs(VI_UPPER_MAP) do
+        s = (s:gsub(pair[1], pair[2]))
+    end
+    return s
+end
+
 local function notifyOutOfEnergy(reason)
-    if not active then return end
+    if not State.active then return end
     local now = os.clock()
-    if (now - lastEnergyAlert) < 60 then return end
-    lastEnergyAlert = now
-    inDungeonSession = false
+    if (now - State.lastEnergyAlert) < 60 then return end
+    State.lastEnergyAlert = now
+    State.inDungeonSession = false
     updateStatus()
     sendWebhook(
         "⚡ Hết năng lượng Dungeon!",
@@ -1166,112 +1169,316 @@ end
 local function updateDungeonFloor(floorNum)
     floorNum = tonumber(floorNum) or 0
     if floorNum < 1 or floorNum > 100 then return end
-    if floorNum == 1 and (not inDungeonSession or currentFloor > 1) then
-        dungeonCount = dungeonCount + 1
-        inDungeonSession = true
-    elseif not inDungeonSession then
-        dungeonCount = dungeonCount + 1
-        inDungeonSession = true
+    local now = os.clock()
+    if floorNum == State.currentFloor and (now - State.lastDungeonFloorAt) < 10 then return end
+
+    if floorNum == 1 and (not State.inDungeonSession or State.currentFloor > 1) then
+        State.dungeonCount = State.dungeonCount + 1
+        State.inDungeonSession = true
+    elseif not State.inDungeonSession then
+        State.dungeonCount = State.dungeonCount + 1
+        State.inDungeonSession = true
     end
-    if floorNum ~= currentFloor then
-        currentFloor = floorNum
+
+    if floorNum ~= State.currentFloor then
+        State.currentFloor = floorNum
+        State.lastDungeonFloorAt = now
         updateStatus()
-        sendWebhook(string.format("🏰 Dungeon #%d • Màn %d", dungeonCount, currentFloor), getStatsText(), 3447003, Mode.DungeonFloor)
+        sendWebhook(
+            string.format("🏰 Dungeon #%d • Màn %d", State.dungeonCount, State.currentFloor),
+            getStatsText(),
+            3447003,
+            Mode.DungeonFloor
+        )
     end
 end
 
-local function parseDungeonText(raw)
-    if type(raw) ~= "string" or raw == "" or #raw > 140 then return end
-    local lower = string.lower(raw)
+local DUNGEON_FLOOR_PATTERNS = {
+    "floor%s*[:#%-%s]?%s*(%d+)",
+    "stage%s*[:#%-%s]?%s*(%d+)",
+    "wave%s*[:#%-%s]?%s*(%d+)",
+    "room%s*[:#%-%s]?%s*(%d+)",
+    "layer%s*[:#%-%s]?%s*(%d+)",
+    "round%s*[:#%-%s]?%s*(%d+)",
+    "tầng%s*[:#%-%s]?%s*(%d+)",
+    "màn%s*[:#%-%s]?%s*(%d+)",
+    "đợt%s*[:#%-%s]?%s*(%d+)",
+    "vòng%s*[:#%-%s]?%s*(%d+)",
+    "phòng%s*[:#%-%s]?%s*(%d+)",
+}
 
-    local hasDungeonCtx = lower:find("dungeon") or lower:find("hầm ngục") or lower:find("raid ticket") or lower:find("dungeon energy")
-    local hasEnergyWord = lower:find("energy") or lower:find("năng lượng") or lower:find("ticket") or lower:find("vé") or lower:find("stamina") or lower:find("lượt")
-    local isOutOf = lower:find("0/")
-        or lower:find("hết năng lượng")
-        or lower:find("hết vé")
-        or lower:find("hết lượt")
-        or lower:find("not enough")
-        or lower:find("out of")
-        or lower:find("no more")
-        or lower:find("no ticket")
+local DUNGEON_OUT_PHRASES = {
+    "hết năng lượng",
+    "không đủ năng lượng",
+    "cạn năng lượng",
+    "hết vé",
+    "không đủ vé",
+    "hết lượt",
+    "không đủ lượt",
+    "not enough energy",
+    "out of energy",
+    "no energy",
+    "insufficient energy",
+    "not enough ticket",
+    "out of ticket",
+    "no ticket",
+    "no more ticket",
+    "no attempts",
+    "no charges",
+    "not enough run",
+    "out of run",
+    "no runs left",
+    "0 energy",
+    "0 tickets",
+    "0 lượt",
+    "0 vé",
+}
 
-    if hasDungeonCtx and hasEnergyWord and isOutOf then
-        notifyOutOfEnergy(raw)
-        return
+local DUNGEON_BLACKLIST = {
+    "beli", "$", "fps", "ping", "tiki", "sea beast", "terrorshark",
+    "đêm:", "bounty", "honor", "level", "lv.", "lvl", "cấp ", "máu",
+    "hp:", "exp", "mastery", "giá", "price", "shop", "cooldown",
+}
+
+local function getObjContextFlags(obj)
+    local isDungeonCtx, isBannerCtx, isCombatBar = false, false, false
+    local cur = obj
+    for _ = 1, 5 do
+        if not cur or cur == game then break end
+        local n = normalizeVi(cur.Name)
+        if n:find("dungeon", 1, true) or n:find("raid", 1, true) or n:find("rift", 1, true)
+            or n:find("tower", 1, true) or n:find("trial", 1, true) or n:find("hamnguc", 1, true)
+            or n:find("hầm ngục", 1, true) then
+            isDungeonCtx = true
+        end
+        if n:find("notif", 1, true) or n:find("toast", 1, true) or n:find("banner", 1, true)
+            or n:find("alert", 1, true) or n:find("popup", 1, true) or n:find("announce", 1, true)
+            or n:find("message", 1, true) or n:find("warning", 1, true) then
+            isBannerCtx = true
+        end
+        if n:find("stamina", 1, true) or n:find("health", 1, true) or n:find("energybar", 1, true)
+            or n:find("hpbar", 1, true) or n:find("expbar", 1, true) then
+            isCombatBar = true
+        end
+        cur = cur.Parent
+    end
+    -- Check nhanh sibling header trong cùng parent/grandparent
+    if not isDungeonCtx and obj.Parent then
+        local siblings = obj.Parent:GetChildren()
+        if #siblings <= 16 then
+            for _, s in ipairs(siblings) do
+                if s ~= obj and (s:IsA("TextLabel") or s:IsA("TextButton")) then
+                    local ok, stxt = pcall(function() return s.ContentText ~= "" and s.ContentText or s.Text end)
+                    if ok and stxt and #stxt <= 60 then
+                        local sn = normalizeVi(stxt)
+                        if sn:find("dungeon", 1, true) or sn:find("hầm ngục", 1, true)
+                            or sn:find("raid ticket", 1, true) then
+                            isDungeonCtx = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return isDungeonCtx, isBannerCtx, isCombatBar
+end
+
+local function parseDungeonGuiObj(obj)
+    if not State.active or not obj or not obj.Parent then return end
+    local okVis, vis = pcall(function() return obj.Visible end)
+    if okVis and not vis then return end
+
+    local okTxt, raw = pcall(function()
+        local ct = obj.ContentText
+        return (ct and ct ~= "") and ct or obj.Text
+    end)
+    if not okTxt or type(raw) ~= "string" or raw == "" or #raw > 180 then return end
+
+    local clean = normalizeVi(raw)
+    if clean == "" then return end
+
+    local isDungeonCtx, isBannerCtx, isCombatBar = getObjContextFlags(obj)
+    if isDungeonCtx then State.dungeonUiSeen = true end
+
+    local hasDungeonWord = clean:find("dungeon", 1, true) ~= nil
+        or clean:find("hầm ngục", 1, true) ~= nil
+        or clean:find("raid", 1, true) ~= nil
+
+    local hasEnergyWord = clean:find("energy", 1, true) ~= nil
+        or clean:find("năng lượng", 1, true) ~= nil
+        or clean:find("ticket", 1, true) ~= nil
+        or clean:find("vé", 1, true) ~= nil
+        or clean:find("lượt", 1, true) ~= nil
+        or clean:find("charge", 1, true) ~= nil
+        or clean:find("attempt", 1, true) ~= nil
+
+    -- 1. Kiểm tra cụm câu báo hết năng lượng / hết vé / hết lượt
+    if isDungeonCtx or isBannerCtx or hasDungeonWord then
+        for _, phrase in ipairs(DUNGEON_OUT_PHRASES) do
+            if clean:find(phrase, 1, true) then
+                notifyOutOfEnergy(raw)
+                return
+            end
+        end
     end
 
-    if #raw <= 45 and not lower:find("đêm:") and not lower:find("sea beast") and not lower:find("terrorshark") then
-        local f = raw:match("^[%s%p]*[Ff]loor%s*[:#%-]?%s*(%d+)")
-            or raw:match("^[%s%p]*[Ss]tage%s*[:#%-]?%s*(%d+)")
-            or raw:match("^[%s%p]*[Ww]ave%s*[:#%-]?%s*(%d+)")
-            or raw:match("^[%s%p]*[Mm]àn%s*[:#%-]?%s*(%d+)")
-        if f then
-            updateDungeonFloor(tonumber(f))
+    -- 2. Kiểm tra bộ đếm năng lượng / vé dạng X/Y (mẫu số <= 500 để loại thanh stamina chiến đấu)
+    if not isCombatBar and (isDungeonCtx or hasDungeonWord or hasEnergyWord) then
+        local a, b = clean:match("(%d+)%s*/%s*(%d+)")
+        if a and b then
+            local curN, maxN = tonumber(a), tonumber(b)
+            if curN and maxN and maxN >= 1 and maxN <= 500 and (isDungeonCtx or hasEnergyWord) then
+                local labelKey = obj:GetFullName()
+                local prev = State.lastDungeonEnergyPrev[labelKey]
+                State.lastDungeonEnergyPrev[labelKey] = curN
+                State.lastDungeonEnergyText = string.format("%d/%d", curN, maxN)
+                if curN == 0 and (prev == nil or prev > 0) then
+                    if isDungeonCtx or hasDungeonWord or (prev and prev > 0) then
+                        notifyOutOfEnergy(raw)
+                        return
+                    end
+                end
+            end
+        elseif isDungeonCtx and hasEnergyWord then
+            local singleZero = clean:match("[:%-]%s*(0)%s*$") or clean:match("^(0)$")
+            if singleZero then
+                local labelKey = obj:GetFullName()
+                local prev = State.lastDungeonEnergyPrev[labelKey]
+                State.lastDungeonEnergyPrev[labelKey] = 0
+                State.lastDungeonEnergyText = "0"
+                if prev == nil or prev > 0 then
+                    notifyOutOfEnergy(raw)
+                    return
+                end
+            end
+        end
+    end
+
+    -- 3. Kiểm tra màn / tầng / wave / stage (bỏ qua text chứa blacklist)
+    for _, bad in ipairs(DUNGEON_BLACKLIST) do
+        if clean:find(bad, 1, true) then return end
+    end
+
+    if isDungeonCtx or isBannerCtx or hasDungeonWord or #clean <= 32 then
+        for _, pat in ipairs(DUNGEON_FLOOR_PATTERNS) do
+            local n = clean:match(pat)
+            if n then
+                local num = tonumber(n)
+                if num and num >= 1 and num <= 100 then
+                    updateDungeonFloor(num)
+                    return
+                end
+            end
         end
     end
 end
 
 local function watchTextObject(obj)
-    if not active or not obj or textConns[obj] then return end
+    if not State.active or not obj or State.textConns[obj] then return end
     if not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
-    if guiRef and obj:IsDescendantOf(guiRef) then return end
+    if State.guiRef and obj:IsDescendantOf(State.guiRef) then return end
     local okSkip, shouldSkip = pcall(function()
         return obj:FindFirstAncestor("ExperienceChat") ~= nil
             or obj:FindFirstAncestor("BubbleChat") ~= nil
             or obj:FindFirstAncestor("dnt86210_HubGui") ~= nil
+            or obj:FindFirstAncestor("PlayerList") ~= nil
     end)
     if okSkip and shouldSkip then return end
 
-    pcall(function() parseDungeonText(obj.Text) end)
-    local c1 = obj:GetPropertyChangedSignal("Text"):Connect(function()
-        if active then pcall(function() parseDungeonText(obj.Text) end) end
+    pcall(parseDungeonGuiObj, obj)
+    task.delay(0.15, function()
+        if State.active and obj.Parent then pcall(parseDungeonGuiObj, obj) end
     end)
-    local c2 = obj.AncestryChanged:Connect(function(_, p)
+
+    local c1 = obj:GetPropertyChangedSignal("Text"):Connect(function()
+        if State.active then pcall(parseDungeonGuiObj, obj) end
+    end)
+    local c2 = obj:GetPropertyChangedSignal("Visible"):Connect(function()
+        if State.active and obj.Visible then pcall(parseDungeonGuiObj, obj) end
+    end)
+    local c3 = obj.AncestryChanged:Connect(function(_, p)
         if not p then clearTextObj(obj) end
     end)
-    textConns[obj] = { c1, c2 }
+    State.textConns[obj] = { c1, c2, c3 }
 end
 
 task.spawn(function()
     local pg = player:WaitForChild("PlayerGui", 15)
-    if not pg or not active then return end
+    if not pg or not State.active then return end
     for _, v in ipairs(pg:GetDescendants()) do
         watchTextObject(v)
     end
     trackConn(pg.DescendantAdded:Connect(watchTextObject))
 end)
 
-local function scanAttrContainer(container)
+-- Quét thêm cả Attribute LẪN ValueBase (IntValue / NumberValue / StringValue) liên quan Dungeon
+local function checkDungeonKV(keyName, val, prevMap)
+    local lk = normalizeVi(tostring(keyName))
+    local num = tonumber(val)
+    if not num then return end
+
+    local isCtx = lk:find("dungeon", 1, true) or lk:find("raid", 1, true) or lk:find("rift", 1, true)
+    if isCtx and (lk:find("floor", 1, true) or lk:find("stage", 1, true) or lk:find("wave", 1, true) or lk:find("room", 1, true)) then
+        if num >= 1 and num <= 100 then updateDungeonFloor(num) end
+    elseif (isCtx or lk:find("ticket", 1, true))
+        and (lk:find("energy", 1, true) or lk:find("ticket", 1, true) or lk:find("charge", 1, true)
+            or lk:find("stamina", 1, true) or lk:find("attempt", 1, true) or lk:find("run", 1, true)) then
+        State.lastDungeonEnergyText = tostring(num)
+        if prevMap[lk] ~= nil and prevMap[lk] > 0 and num <= 0 then
+            notifyOutOfEnergy(tostring(keyName) .. " = 0")
+        end
+        prevMap[lk] = num
+    end
+end
+
+local function scanAttrAndValues(container)
     if not container then return end
-    local prevEnergy = {}
+    local prevMap = {}
+
     local function checkAttrs()
-        if not active then return end
+        if not State.active then return end
         for k, v in pairs(container:GetAttributes()) do
-            local lk = string.lower(tostring(k))
-            if type(v) == "number" then
-                if (lk:find("dungeon") or lk:find("stage") or lk:find("wave")) and lk:find("floor") then
-                    if v >= 1 and v <= 100 then updateDungeonFloor(v) end
-                elseif (lk:find("dungeon") or lk:find("raid"))
-                    and (lk:find("energy") or lk:find("ticket") or lk:find("charge") or lk:find("stamina")) then
-                    if prevEnergy[k] ~= nil and prevEnergy[k] > 0 and v <= 0 then
-                        notifyOutOfEnergy(tostring(k) .. " = 0")
-                    end
-                    prevEnergy[k] = v
-                end
-            end
+            checkDungeonKV(k, v, prevMap)
         end
     end
     checkAttrs()
     trackConn(container.AttributeChanged:Connect(checkAttrs))
+
+    local function watchVal(obj)
+        if not State.active or State.valueConns[obj] then return end
+        if not (obj:IsA("IntValue") or obj:IsA("NumberValue") or obj:IsA("StringValue")) then return end
+        local lk = normalizeVi(obj.Name)
+        if not (lk:find("dungeon", 1, true) or lk:find("raid", 1, true) or lk:find("ticket", 1, true) or lk:find("floor", 1, true)) then
+            return
+        end
+        local key = obj:GetFullName()
+        checkDungeonKV(obj.Name, obj.Value, prevMap)
+        local c1 = obj.Changed:Connect(function(newVal)
+            if State.active then checkDungeonKV(obj.Name, newVal, prevMap) end
+        end)
+        local c2 = obj.AncestryChanged:Connect(function(_, p)
+            if not p then clearValueObj(obj) end
+        end)
+        State.valueConns[obj] = { c1, c2 }
+    end
+
+    pcall(function()
+        for _, v in ipairs(container:GetDescendants()) do
+            watchVal(v)
+        end
+        trackConn(container.DescendantAdded:Connect(watchVal))
+    end)
 end
-scanAttrContainer(player)
-pcall(function() scanAttrContainer(Workspace) end)
-pcall(function() scanAttrContainer(ReplicatedStorage) end)
+
+scanAttrAndValues(player)
+pcall(function() scanAttrAndValues(Workspace) end)
+pcall(function() scanAttrAndValues(ReplicatedStorage) end)
 
 -- Văng game
 local function triggerDisconnect(msg)
-    if not active or sentDisconnect then return end
-    sentDisconnect = true
+    if not State.active or State.sentDisconnect then return end
+    State.sentDisconnect = true
     sendWebhook(
         "🔴 Văng game!",
         "⚠️ " .. tostring(msg or "Mất kết nối") .. "\n" .. getStatsText(),
@@ -1282,9 +1489,7 @@ local function triggerDisconnect(msg)
 end
 
 trackConn(GuiService.ErrorMessageChanged:Connect(function(msg)
-    if msg and msg ~= "" then
-        triggerDisconnect(msg)
-    end
+    if msg and msg ~= "" then triggerDisconnect(msg) end
 end))
 
 pcall(function()
@@ -1325,13 +1530,13 @@ local ISLAND_ALIAS = {
 }
 
 local function checkIslandObj(obj)
-    if not active or not obj then return nil end
+    if not State.active or not obj then return nil end
     local norm = string.lower(tostring(obj.Name)):gsub("[%s_%-]", "")
     local key = ISLAND_ALIAS[norm]
     if not key then return nil end
     local info = ISLAND_META[key]
-    if not activeIslands[key] then
-        activeIslands[key] = { lastSeen = os.clock(), obj = obj }
+    if not State.activeIslands[key] then
+        State.activeIslands[key] = { lastSeen = os.clock(), obj = obj }
         sendWebhook(
             info.icon .. " Phát hiện " .. info.label .. "!",
             getStatsText() .. getDistanceText(obj),
@@ -1339,21 +1544,19 @@ local function checkIslandObj(obj)
             Mode.Island
         )
     else
-        activeIslands[key].lastSeen = os.clock()
-        activeIslands[key].obj = obj
+        State.activeIslands[key].lastSeen = os.clock()
+        State.activeIslands[key].obj = obj
     end
     return key
 end
 
 local function watchIslandFolder(folder)
-    if not folder or watchedFolders[folder] then return end
-    watchedFolders[folder] = true
-    for _, v in ipairs(folder:GetChildren()) do
-        checkIslandObj(v)
-    end
+    if not folder or State.watchedFolders[folder] then return end
+    State.watchedFolders[folder] = true
+    for _, v in ipairs(folder:GetChildren()) do checkIslandObj(v) end
     trackConn(folder.ChildAdded:Connect(checkIslandObj))
     trackConn(folder.AncestryChanged:Connect(function(_, p)
-        if not p then watchedFolders[folder] = nil end
+        if not p then State.watchedFolders[folder] = nil end
     end))
 end
 
@@ -1361,8 +1564,8 @@ local function bindWorldFolders()
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     if wo then
         watchIslandFolder(wo:FindFirstChild("Locations"))
-        if not watchedFolders[wo] then
-            watchedFolders[wo] = true
+        if not State.watchedFolders[wo] then
+            State.watchedFolders[wo] = true
             trackConn(wo.ChildAdded:Connect(function(c)
                 if c.Name == "Locations" then watchIslandFolder(c) end
             end))
@@ -1373,9 +1576,9 @@ end
 bindWorldFolders()
 
 task.spawn(function()
-    while active do
+    while State.active do
         task.wait(0.35)
-        if not active then break end
+        if not State.active then break end
         local now = os.clock()
         local wo = Workspace:FindFirstChild("_WorldOrigin")
         local locs = wo and wo:FindFirstChild("Locations")
@@ -1386,10 +1589,8 @@ task.spawn(function()
         if mapF then
             for _, v in ipairs(mapF:GetChildren()) do checkIslandObj(v) end
         end
-        for key, st in pairs(activeIslands) do
-            if (now - st.lastSeen) > 6 then
-                activeIslands[key] = nil
-            end
+        for key, st in pairs(State.activeIslands) do
+            if (now - st.lastSeen) > 6 then State.activeIslands[key] = nil end
         end
     end
 end)
@@ -1397,10 +1598,12 @@ end)
 -- Tiện ích nhận diện trái ác quỷ
 local function isFruitName(name)
     local n = string.lower(tostring(name))
-    if n:find("dealer") or n:find("notifier") or n:find("gacha") or n:find("storage") then
+    if n:find("dealer", 1, true) or n:find("notifier", 1, true)
+        or n:find("gacha", 1, true) or n:find("storage", 1, true)
+        or n:find("shop", 1, true) then
         return false
     end
-    return n:find("fruit") ~= nil or n:find("trái") ~= nil
+    return n:find("fruit", 1, true) ~= nil or n:find("trái", 1, true) ~= nil
 end
 
 local function isFruitTool(item)
@@ -1423,8 +1626,12 @@ local function isSpawnedFruitObj(obj)
     if obj:IsA("Tool") then
         return isFruitName(obj.Name) or obj:FindFirstChild("EatRemote") ~= nil
     end
-    return obj:FindFirstChild("EatRemote") ~= nil
-        or (isFruitName(obj.Name) and obj:FindFirstChild("Handle") ~= nil)
+    if obj:FindFirstChild("EatRemote") ~= nil then return true end
+    if isFruitName(obj.Name) and obj:FindFirstChild("Handle") ~= nil then
+        local h = obj:FindFirstChild("Handle")
+        return h:IsA("BasePart") and h.Size.Magnitude <= 30
+    end
+    return false
 end
 
 local function snapshotHeldFruits()
@@ -1432,9 +1639,7 @@ local function snapshotHeldFruits()
     for _, src in ipairs({ player:FindFirstChild("Backpack"), player.Character }) do
         if src then
             for _, item in ipairs(src:GetChildren()) do
-                if isFruitTool(item) then
-                    set[item] = true
-                end
+                if isFruitTool(item) then set[item] = true end
             end
         end
     end
@@ -1445,9 +1650,7 @@ local function findNewFruitName(beforeSet)
     for _, src in ipairs({ player.Character, player:FindFirstChild("Backpack") }) do
         if src then
             for _, item in ipairs(src:GetChildren()) do
-                if isFruitTool(item) and not beforeSet[item] then
-                    return item.Name
-                end
+                if isFruitTool(item) and not beforeSet[item] then return item.Name end
             end
         end
     end
@@ -1467,16 +1670,16 @@ end
 
 -- Trái dư / random trong người
 local function watchFruits(container)
-    if not container or watchedContainers[container] then return end
-    watchedContainers[container] = true
+    if not container or State.watchedContainers[container] then return end
+    State.watchedContainers[container] = true
     local function onAdd(item)
-        if not active or not isFruitTool(item) then return end
-        if isGrabbingFruit or (os.clock() - lastGrabbedAt) < 3 then
-            notifiedHeldFruits[item.Name] = true
+        if not State.active or not isFruitTool(item) then return end
+        if State.isGrabbingFruit or (os.clock() - State.lastGrabbedAt) < 3 then
+            State.notifiedHeldFruits[item.Name] = true
             return
         end
-        if notifiedHeldFruits[item.Name] then return end
-        notifiedHeldFruits[item.Name] = true
+        if State.notifiedHeldFruits[item.Name] then return end
+        State.notifiedHeldFruits[item.Name] = true
         sendWebhook("🍎 Trái trong người: **" .. item.Name .. "**", getStatsText(), 15844367, Mode.FruitHeld)
     end
     for _, item in ipairs(container:GetChildren()) do onAdd(item) end
@@ -1485,12 +1688,12 @@ local function watchFruits(container)
         if isFruitTool(item) then
             local n = item.Name
             task.delay(1.5, function()
-                if active and not hasFruit(n) then notifiedHeldFruits[n] = nil end
+                if State.active and not hasFruit(n) then State.notifiedHeldFruits[n] = nil end
             end)
         end
     end))
     trackConn(container.AncestryChanged:Connect(function(_, p)
-        if not p then watchedContainers[container] = nil end
+        if not p then State.watchedContainers[container] = nil end
     end))
 end
 
@@ -1501,14 +1704,14 @@ trackConn(player.ChildAdded:Connect(function(c)
 end))
 trackConn(player.CharacterAdded:Connect(function(c)
     task.wait(0.8)
-    if not active then return end
+    if not State.active then return end
     watchFruits(c)
     watchFruits(player:FindFirstChild("Backpack"))
 end))
 
 -- Tự nhặt trái spawn
 local function grabSpawnedFruit(obj)
-    if isGrabbingFruit or not active or not Settings.autoGrabFruit then return end
+    if State.isGrabbingFruit or not State.active or not Settings.autoGrabFruit then return end
     if not isSpawnedFruitObj(obj) then return end
     local handle = getFruitHandle(obj)
     local char = player.Character
@@ -1516,8 +1719,8 @@ local function grabSpawnedFruit(obj)
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not handle or not hrp or not hum or hum.Health <= 0 then return end
 
-    isGrabbingFruit = true
-    grabCooldown[obj] = os.clock()
+    State.isGrabbingFruit = true
+    State.grabCooldown[obj] = os.clock()
     local rawName = obj.Name
     local beforeFruits = snapshotHeldFruits()
 
@@ -1532,12 +1735,12 @@ local function grabSpawnedFruit(obj)
         bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
         bv.Velocity = Vector3.zero
         bv.Parent = hrp
-        grabBodyVel = bv
+        State.grabBodyVel = bv
 
-        table.clear(grabSavedCollide)
+        table.clear(State.grabSavedCollide)
         for _, p in ipairs(char:GetDescendants()) do
             if p:IsA("BasePart") and p.CanCollide then
-                grabSavedCollide[p] = true
+                State.grabSavedCollide[p] = true
                 p.CanCollide = false
             end
         end
@@ -1552,15 +1755,13 @@ local function grabSpawnedFruit(obj)
             TweenInfo.new(duration, Enum.EasingStyle.Linear),
             { CFrame = CFrame.new(targetPos) }
         )
-        activeGrabTween = tween
+        State.activeGrabTween = tween
         tween:Play()
 
         local finished = false
-        local doneConn = tween.Completed:Connect(function()
-            finished = true
-        end)
+        local doneConn = tween.Completed:Connect(function() finished = true end)
 
-        while active and Settings.autoGrabFruit and not finished do
+        while State.active and Settings.autoGrabFruit and not finished do
             if obj.Parent ~= Workspace or not handle.Parent then break end
             if not char.Parent or not hrp.Parent or hum.Health <= 0 then break end
             task.wait(0.1)
@@ -1568,7 +1769,7 @@ local function grabSpawnedFruit(obj)
 
         pcall(function() doneConn:Disconnect() end)
 
-        if finished and active and Settings.autoGrabFruit and obj.Parent == Workspace and handle.Parent and hrp.Parent then
+        if finished and State.active and Settings.autoGrabFruit and obj.Parent == Workspace and handle.Parent and hrp.Parent then
             hrp.CFrame = CFrame.new(handle.Position)
             if firetouchinterest then
                 pcall(function()
@@ -1587,24 +1788,24 @@ local function grabSpawnedFruit(obj)
     local modeUse = math.max(Mode.FruitSpawn, Mode.FruitHeld)
 
     if ok and newFruitName then
-        lastGrabbedAt = os.clock()
-        notifiedHeldFruits[newFruitName] = true
-        grabCooldown[obj] = nil
+        State.lastGrabbedAt = os.clock()
+        State.notifiedHeldFruits[newFruitName] = true
+        State.grabCooldown[obj] = nil
         sendWebhook("✅ Đã nhặt trái spawn: **" .. newFruitName .. "**", getStatsText(), 5763719, modeUse)
-    elseif obj.Parent ~= Workspace and Settings.autoGrabFruit and active then
+    elseif obj.Parent ~= Workspace and Settings.autoGrabFruit and State.active then
         task.wait(0.3)
         local lateName = findNewFruitName(beforeFruits)
         if lateName then
-            lastGrabbedAt = os.clock()
-            notifiedHeldFruits[lateName] = true
+            State.lastGrabbedAt = os.clock()
+            State.notifiedHeldFruits[lateName] = true
             sendWebhook("✅ Đã nhặt trái spawn: **" .. lateName .. "**", getStatsText(), 5763719, modeUse)
         else
             sendWebhook("⚠️ Không kịp nhặt trái: **" .. rawName .. "**", "Trái đã biến mất hoặc người khác nhặt trước.\n" .. getStatsText(), 15105570, Mode.FruitSpawn)
         end
-        grabCooldown[obj] = nil
+        State.grabCooldown[obj] = nil
     end
 
-    isGrabbingFruit = false
+    State.isGrabbingFruit = false
 end
 
 local function findNearestSpawnedFruit()
@@ -1616,7 +1817,7 @@ local function findNearestSpawnedFruit()
 
     for _, obj in ipairs(Workspace:GetChildren()) do
         if isSpawnedFruitObj(obj) then
-            local lastTry = grabCooldown[obj] or 0
+            local lastTry = State.grabCooldown[obj] or 0
             if (now - lastTry) >= 20 then
                 local h = getFruitHandle(obj)
                 if h then
@@ -1629,19 +1830,18 @@ local function findNearestSpawnedFruit()
             end
         end
     end
-
     return nearestObj
 end
 
 trackConn(Workspace.ChildAdded:Connect(function(obj)
-    if not active or not obj then return end
+    if not State.active or not obj then return end
     if not (obj:IsA("Tool") or obj:IsA("Model")) then return end
     task.delay(0.4, function()
-        if not active or not obj or obj.Parent ~= Workspace then return end
+        if not State.active or not obj or obj.Parent ~= Workspace then return end
         if isSpawnedFruitObj(obj) then
             local now = os.clock()
-            if (now - (spawnedFruitCooldown[obj.Name] or 0)) >= 15 then
-                spawnedFruitCooldown[obj.Name] = now
+            if (now - (State.spawnedFruitCooldown[obj.Name] or 0)) >= 15 then
+                State.spawnedFruitCooldown[obj.Name] = now
                 sendWebhook(
                     "🌳 Trái spawn: **" .. obj.Name .. "**",
                     getStatsText() .. getDistanceText(obj),
@@ -1654,67 +1854,55 @@ trackConn(Workspace.ChildAdded:Connect(function(obj)
 end))
 
 task.spawn(function()
-    while active do
+    while State.active do
         task.wait(1.0)
-        if not active then break end
-        for obj in pairs(grabCooldown) do
-            if not obj or obj.Parent ~= Workspace then
-                grabCooldown[obj] = nil
-            end
+        if not State.active then break end
+        for obj in pairs(State.grabCooldown) do
+            if not obj or obj.Parent ~= Workspace then State.grabCooldown[obj] = nil end
         end
-        if Settings.autoGrabFruit and not isGrabbingFruit then
+        if Settings.autoGrabFruit and not State.isGrabbingFruit then
             local target = findNearestSpawnedFruit()
-            if target then
-                grabSpawnedFruit(target)
-            end
+            if target then grabSpawnedFruit(target) end
         end
     end
 end)
 
--- Sea Beast & Terrorshark (nhận diện chuẩn xác TS kể cả khi đi cùng SB)
+-- Sea Beast & Terrorshark
 local function classifyEnemy(folderName, m)
     if not m or not m:IsA("Model") then return nil end
     local n = string.lower(tostring(m.Name)):gsub("[%s_%-]", "")
-    if n:find("terrorshark") or n:find("terror") then
+    if n:find("terrorshark", 1, true) or n:find("terror", 1, true) then
         return "TS"
     end
-    if folderName == "SeaBeasts" or n:find("seabeast") then
+    if folderName == "SeaBeasts" or n:find("seabeast", 1, true) then
         return "SB"
     end
     return nil
 end
 
 local function regEnt(m, kind)
-    if not active or not m or not kind or activeEntities[m] then return end
-    activeEntities[m] = { kind = kind, seenAt = os.clock(), removedAt = nil, counted = false }
+    if not State.active or not m or not kind or State.activeEntities[m] then return end
+    State.activeEntities[m] = { kind = kind, seenAt = os.clock(), removedAt = nil, counted = false }
     local list = {}
     local hum = m:FindFirstChildOfClass("Humanoid")
     if hum then
         table.insert(list, hum.Died:Connect(function()
-            if activeEntities[m] then
-                activeEntities[m].removedAt = os.clock()
-            end
+            if State.activeEntities[m] then State.activeEntities[m].removedAt = os.clock() end
         end))
     end
     table.insert(list, m.AncestryChanged:Connect(function(_, p)
-        if not p and activeEntities[m] then
-            activeEntities[m].removedAt = os.clock()
-        end
+        if not p and State.activeEntities[m] then State.activeEntities[m].removedAt = os.clock() end
     end))
-    entityConns[m] = list
+    State.entityConns[m] = list
 end
 
 local function watchEnemyFolder(folder, folderName)
-    if not folder or watchedFolders[folder] then return end
-    watchedFolders[folder] = true
-    for _, m in ipairs(folder:GetChildren()) do
-        regEnt(m, classifyEnemy(folderName, m))
-    end
-    trackConn(folder.ChildAdded:Connect(function(m)
-        regEnt(m, classifyEnemy(folderName, m))
-    end))
+    if not folder or State.watchedFolders[folder] then return end
+    State.watchedFolders[folder] = true
+    for _, m in ipairs(folder:GetChildren()) do regEnt(m, classifyEnemy(folderName, m)) end
+    trackConn(folder.ChildAdded:Connect(function(m) regEnt(m, classifyEnemy(folderName, m)) end))
     trackConn(folder.AncestryChanged:Connect(function(_, p)
-        if not p then watchedFolders[folder] = nil end
+        if not p then State.watchedFolders[folder] = nil end
     end))
 end
 
@@ -1731,15 +1919,20 @@ trackConn(Workspace.ChildAdded:Connect(function(c)
 end))
 
 task.spawn(function()
-    while active do
+    while State.active do
         task.wait(0.8)
-        if not active then break end
+        if not State.active then break end
         local now = os.clock()
 
-        for m, info in pairs(activeEntities) do
+        for m, info in pairs(State.activeEntities) do
             if info.removedAt == nil then
                 if m.Parent ~= nil then
-                    info.seenAt = now
+                    local hum = m:FindFirstChildOfClass("Humanoid")
+                    if hum and hum.Health <= 0 then
+                        info.removedAt = now
+                    else
+                        info.seenAt = now
+                    end
                 else
                     info.removedAt = now
                 end
@@ -1748,31 +1941,28 @@ task.spawn(function()
             end
         end
 
-        if dataInitialized then
+        if State.dataInitialized then
             local curBeli = getDataValue("Beli")
             local curFrag = getDataValue("Fragments")
-            local dBeli = curBeli - lastBeli
-            local dFrag = curFrag - lastFrag
+            local dBeli = curBeli - State.lastBeli
+            local dFrag = curFrag - State.lastFrag
 
             if dBeli >= 15000 or dFrag >= 15 then
-                local b0, f0 = lastBeli, lastFrag
+                local b0, f0 = State.lastBeli, State.lastFrag
                 task.wait(1.0)
-                if not active then break end
+                if not State.active then break end
                 curBeli = getDataValue("Beli")
                 curFrag = getDataValue("Fragments")
                 dBeli = curBeli - b0
                 dFrag = curFrag - f0
                 now = os.clock()
 
-                if (now - lastKillReport) >= 2.5 then
+                if (now - State.lastKillReport) >= 2.5 then
                     local chosenInfo, bestScore = nil, -1
 
-                    for _, info in pairs(activeEntities) do
+                    for _, info in pairs(State.activeEntities) do
                         if not info.counted and info.removedAt and (now - info.removedAt) <= 18 then
-                            local score = info.removedAt
-                            if info.kind == "TS" then
-                                score = score + 2.0
-                            end
+                            local score = info.removedAt + (info.kind == "TS" and 1.5 or 0)
                             if score > bestScore then
                                 bestScore = score
                                 chosenInfo = info
@@ -1781,12 +1971,9 @@ task.spawn(function()
                     end
 
                     if not chosenInfo and dBeli >= 15000 then
-                        for _, info in pairs(activeEntities) do
+                        for _, info in pairs(State.activeEntities) do
                             if not info.counted and (now - info.seenAt) <= 12 then
-                                local score = info.seenAt
-                                if info.kind == "TS" then
-                                    score = score + 3.0
-                                end
+                                local score = info.seenAt + (info.kind == "TS" and 2.0 or 0)
                                 if score > bestScore then
                                     bestScore = score
                                     chosenInfo = info
@@ -1797,21 +1984,21 @@ task.spawn(function()
 
                     if chosenInfo then
                         chosenInfo.counted = true
-                        lastKillReport = now
+                        State.lastKillReport = now
                         if chosenInfo.kind == "TS" then
-                            tsCount = tsCount + 1
+                            State.tsCount = State.tsCount + 1
                             updateStatus()
                             sendWebhook(
-                                string.format("🦈 Hạ Terrorshark (#%d)", tsCount),
+                                string.format("🦈 Hạ Terrorshark (#%d)", State.tsCount),
                                 string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()),
                                 15105570,
                                 Mode.Kill
                             )
                         else
-                            sbCount = sbCount + 1
+                            State.sbCount = State.sbCount + 1
                             updateStatus()
                             sendWebhook(
-                                string.format("🌊 Hạ Sea Beast (#%d)", sbCount),
+                                string.format("🌊 Hạ Sea Beast (#%d)", State.sbCount),
                                 string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()),
                                 3066993,
                                 Mode.Kill
@@ -1821,35 +2008,36 @@ task.spawn(function()
                 end
             end
 
-            lastBeli, lastFrag = curBeli, curFrag
+            State.lastBeli, State.lastFrag = curBeli, curFrag
 
             local bm = math.floor(curBeli / BELI_STEP)
-            if bm > lastBM then
-                lastBM = bm
+            if bm > State.lastBM then
+                State.lastBM = bm
                 sendWebhook(string.format("💰 Mốc %d Triệu Beli!", bm * 2), getStatsText(), 16766720, Mode.Milestone)
             end
 
             local fm = math.floor(curFrag / FRAG_STEP)
-            if fm > lastFM then
-                lastFM = fm
+            if fm > State.lastFM then
+                State.lastFM = fm
                 sendWebhook(string.format("🟣 Mốc %d Nghìn Fragments!", fm * 4), getStatsText(), 10181046, Mode.Milestone)
             end
         end
     end
 end)
 
--- ===== MODULE: ANTI-RUBBERBAND (CHẶT HƠN - LỘ RÕ MỚI RESET) + MẤT THUYỀN 1P =====
+-- ===== MODULE: ANTI-RUBBERBAND ĐA ĐIỂM (BẮT LỖI GIẬT 2, 3, 4+ VỊ TRÍ) + MẤT THUYỀN 1P =====
 local ANTI_RUBBER = {
-    windowSec = 10.0,         -- Cửa sổ theo dõi dài để lọc rung lắc giao tranh
-    sampleInterval = 0.35,    -- Chu kỳ lấy mẫu
-    minTotalPath = 360,       -- Quãng đường quăng giật tối thiểu (studs)
-    maxEfficiency = 0.12,     -- Tiến thực tế rất ít so với tổng quãng đường
-    minReversals = 8,         -- Đảo ngược hướng liên tục mới coi là lỗi
-    requiredStrikes = 3,      -- Dính đủ 3 nhịp liên tiếp mới reset
-    minStepDist = 14,         -- Bỏ qua lắc thuyền / spam skill
-    dotThreshold = -0.55,     -- Chỉ tính pha quay đầu gần 180 độ
-    enemySafeRadius = 260,    -- Có SB / TS gần người thì tạm hoãn reset
-    cooldownSec = 60,         -- Chờ sau mỗi lần reset
+    sampleInterval = 0.17,   -- Không trùng nhịp teleport 0.2s / 0.5s
+    windowSec = 8.0,         -- Cửa sổ theo dõi đủ dài
+    minSamples = 18,         -- Tối thiểu ~3s dữ liệu trước khi xét
+    clusterRadius = 26,      -- Bán kính gom 1 cụm vị trí (bỏ qua rung lắc tại chỗ)
+    minStepDist = 16,        -- Bước di chuyển tối thiểu tính path/reversal
+    dotThreshold = -0.25,    -- Bắt cả góc > 105° (tam giác 120° lẫn tiến-lùi 180°)
+    jumpDistMin = 45,        -- Ngưỡng teleport giật 1 nhịp (studs)
+    jumpSpeedMin = 220,      -- Tốc độ tối thiểu (studs/s) để lọc tụt FPS
+    enemySafeRadius = 260,   -- Gần quái biển thì nâng ngưỡng lên, không khóa mù
+    requiredStrikes = 5,     -- Xác nhận liên tiếp (~0.85s) mới reset
+    cooldownSec = 60,        -- Thời gian chờ sau mỗi lần reset
 }
 
 local function hasNearbySeaEnemy(hrp)
@@ -1875,12 +2063,12 @@ local function doSafeReset(kind, detail)
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return end
 
-    resetCount = resetCount + 1
-    lastSelfResetAt = os.clock()
-    lastSelfResetKind = kind or "ANTI_KICK"
-    lastSelfResetDetail = detail or ""
-    rubberStrikes = 0
-    table.clear(posHistory)
+    State.resetCount = State.resetCount + 1
+    State.lastSelfResetAt = os.clock()
+    State.lastSelfResetKind = kind or "ANTI_KICK"
+    State.lastSelfResetDetail = detail or ""
+    State.rubberStrikes = 0
+    table.clear(State.posHistory)
 
     pcall(function()
         hum.Health = 0
@@ -1888,30 +2076,34 @@ local function doSafeReset(kind, detail)
 end
 
 local function bindDeathWatcher(char)
-    if not active or not char then return end
+    if not State.active or not char then return end
     local hum = char:WaitForChild("Humanoid", 10)
     if not hum then return end
 
     trackConn(hum.Died:Connect(function()
-        if not active then return end
+        if not State.active then return end
         local now = os.clock()
-        if (now - lastDeathNotifiedAt) < 3 then return end
-        lastDeathNotifiedAt = now
+        if (now - State.lastDeathNotifiedAt) < 3 then return end
+        State.lastDeathNotifiedAt = now
 
-        local isSelfReset = (now - lastSelfResetAt) <= 8
+        local isSelfReset = (now - State.lastSelfResetAt) <= 8
         local boatAlive = hasAliveBoat()
         local reasonText, titleText, colorCode
 
-        if isSelfReset and lastSelfResetKind == "ANTI_KICK" then
-            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
+        if isSelfReset and State.lastSelfResetKind == "ANTI_KICK" then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
             reasonText = "Reset để anti kick"
-            if lastSelfResetDetail ~= "" then
-                reasonText = reasonText .. " (" .. lastSelfResetDetail .. ")"
+            if State.lastSelfResetDetail ~= "" then
+                reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
             end
             colorCode = 15844367
-        elseif isSelfReset and lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
-            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
+        elseif isSelfReset and State.lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
             reasonText = "Reset do mất thuyền (quá 1p chưa reset - script lỗi)"
+            colorCode = 15105570
+        elseif State.inDungeonSession then
+            titleText = "⚠️ Chết / Reset trong Dungeon"
+            reasonText = "Reset trong Dungeon"
             colorCode = 15105570
         elseif not boatAlive then
             titleText = "⚠️ Reset nhân vật!"
@@ -1923,10 +2115,16 @@ local function bindDeathWatcher(char)
             colorCode = 3447003
         end
 
-        lastSelfResetAt = 0
-        lastSelfResetKind = ""
-        lastSelfResetDetail = ""
-        boatLostAt = nil
+        -- Xóa sạch cờ thuyền và lịch sử vị trí sau khi chết để không reset oan ở kiếp mới
+        State.lastSelfResetAt = 0
+        State.lastSelfResetKind = ""
+        State.lastSelfResetDetail = ""
+        State.boatLostAt = nil
+        State.hadBoat = false
+        State.myBoat = nil
+        State.rubberStrikes = 0
+        State.lastHrpRef = nil
+        table.clear(State.posHistory)
 
         sendWebhook(
             titleText,
@@ -1937,65 +2135,63 @@ local function bindDeathWatcher(char)
     end))
 end
 
-if player.Character then
-    task.spawn(bindDeathWatcher, player.Character)
-end
+if player.Character then task.spawn(bindDeathWatcher, player.Character) end
 trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
--- Vòng lặp theo dõi thuyền của tôi (mất thuyền quá 60s -> tự reset nếu bật trong Setting)
+-- Vòng lặp theo dõi thuyền của tôi (mất thuyền > 60s tự reset; tạm nghỉ khi ở trong Dungeon)
 task.spawn(function()
-    while active do
+    while State.active do
         task.wait(1.0)
-        if not active then break end
+        if not State.active then break end
+        if State.inDungeonSession then
+            State.boatLostAt = nil
+            continue
+        end
         local now = os.clock()
         local found = findMyBoat()
         if found then
             local bh = found:FindFirstChildOfClass("Humanoid")
             if not bh or bh.Health > 0 then
-                myBoat = found
-                hadBoat = true
-                boatLostAt = nil
-            else
-                if hadBoat and not boatLostAt then
-                    boatLostAt = now
-                end
+                State.myBoat = found
+                State.hadBoat = true
+                State.boatLostAt = nil
+            elseif State.hadBoat and not State.boatLostAt then
+                State.boatLostAt = now
             end
-        else
-            if hadBoat and not boatLostAt then
-                boatLostAt = now
-            end
+        elseif State.hadBoat and not State.boatLostAt then
+            State.boatLostAt = now
         end
 
         if Settings.lostBoatAutoReset
-            and boatLostAt
-            and (now - boatLostAt) >= 60
-            and (now - lastBoatAutoReset) >= 45
-            and not isGrabbingFruit then
-            lastBoatAutoReset = now
-            boatLostAt = nil
-            hadBoat = false
-            myBoat = nil
+            and State.boatLostAt
+            and (now - State.boatLostAt) >= 60
+            and (now - State.lastBoatAutoReset) >= 45
+            and not State.isGrabbingFruit then
+            State.lastBoatAutoReset = now
+            State.boatLostAt = nil
+            State.hadBoat = false
+            State.myBoat = nil
             doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
         end
     end
 end)
 
--- Vòng lặp chống giật Anti-Rubberband (chặt hơn)
+-- Vòng lặp chống giật đa điểm (Cluster Revisit + Reversal + Speed Filter)
 task.spawn(function()
-    while active do
+    while State.active do
         task.wait(ANTI_RUBBER.sampleInterval)
-        if not active or not Settings.antiRubberReset then
-            rubberStrikes = 0
-            table.clear(posHistory)
+        if not State.active or not Settings.antiRubberReset then
+            State.rubberStrikes = 0
+            table.clear(State.posHistory)
             continue
         end
 
         local now = os.clock()
-        if (now - lastRubberReset) < ANTI_RUBBER.cooldownSec or isGrabbingFruit then
-            rubberStrikes = 0
-            table.clear(posHistory)
+        if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or State.isGrabbingFruit then
+            State.rubberStrikes = 0
+            table.clear(State.posHistory)
             continue
         end
 
@@ -2003,29 +2199,41 @@ task.spawn(function()
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hrp or not hum or hum.Health <= 0 then
-            rubberStrikes = 0
-            table.clear(posHistory)
+            State.rubberStrikes = 0
+            State.lastHrpRef = nil
+            table.clear(State.posHistory)
             continue
         end
 
-        if hasNearbySeaEnemy(hrp) then
-            rubberStrikes = 0
-            continue
+        if hrp ~= State.lastHrpRef then
+            State.lastHrpRef = hrp
+            State.rubberStrikes = 0
+            table.clear(State.posHistory)
         end
 
-        table.insert(posHistory, { t = now, p = hrp.Position })
-        while #posHistory > 0 and (now - posHistory[1].t) > ANTI_RUBBER.windowSec do
-            table.remove(posHistory, 1)
+        local hist = State.posHistory
+        table.insert(hist, { t = now, p = hrp.Position })
+        while #hist > 0 and (now - hist[1].t) > ANTI_RUBBER.windowSec do
+            table.remove(hist, 1)
         end
 
-        if #posHistory >= 16 then
+        if #hist >= ANTI_RUBBER.minSamples then
             local totalPath = 0
             local reversals = 0
+            local bigJumpCount = 0
             local prevDir = nil
 
-            for i = 2, #posHistory do
-                local delta = posHistory[i].p - posHistory[i - 1].p
+            local clusters = { hist[1].p }
+            local visitedBefore = { [1] = true }
+            local lastCluster = 1
+            local revisitCount = 0
+
+            for i = 2, #hist do
+                local delta = hist[i].p - hist[i - 1].p
                 local dist = delta.Magnitude
+                local dt = math.max(hist[i].t - hist[i - 1].t, 0.05)
+                local speed = dist / dt
+
                 if dist >= ANTI_RUBBER.minStepDist then
                     totalPath = totalPath + dist
                     local dir = delta.Unit
@@ -2034,27 +2242,60 @@ task.spawn(function()
                     end
                     prevDir = dir
                 end
+
+                if dist >= ANTI_RUBBER.jumpDistMin and speed >= ANTI_RUBBER.jumpSpeedMin then
+                    bigJumpCount = bigJumpCount + 1
+                end
+
+                local p = hist[i].p
+                local cid = nil
+                for idx, center in ipairs(clusters) do
+                    if (p - center).Magnitude <= ANTI_RUBBER.clusterRadius then
+                        cid = idx
+                        break
+                    end
+                end
+                if not cid and #clusters < 25 then
+                    table.insert(clusters, p)
+                    cid = #clusters
+                end
+                if cid and cid ~= lastCluster then
+                    if visitedBefore[cid] then
+                        revisitCount = revisitCount + 1
+                    end
+                    visitedBefore[lastCluster] = true
+                    lastCluster = cid
+                end
             end
 
-            local netDist = (posHistory[#posHistory].p - posHistory[1].p).Magnitude
+            local netDist = (hist[#hist].p - hist[1].p).Magnitude
             local efficiency = totalPath > 0 and (netDist / totalPath) or 1
+            local strictMode = hasNearbySeaEnemy(hrp) or State.inDungeonSession
 
-            local isFlapping = totalPath >= ANTI_RUBBER.minTotalPath
-                and efficiency <= ANTI_RUBBER.maxEfficiency
-                and reversals >= ANTI_RUBBER.minReversals
-
-            if isFlapping then
-                rubberStrikes = rubberStrikes + 1
+            local multiPointGlitch, reversalGlitch = false, false
+            if strictMode then
+                -- Khi có quái biển gần hoặc trong Dungeon: chỉ bắt teleport đa điểm rõ rệt
+                multiPointGlitch = (#clusters >= 2 and revisitCount >= 5 and bigJumpCount >= 4 and totalPath >= 420 and efficiency <= 0.25)
+                reversalGlitch = (reversals >= 9 and bigJumpCount >= 3 and totalPath >= 480 and efficiency <= 0.16)
             else
-                rubberStrikes = math.max(0, rubberStrikes - 1)
+                -- Khi đang di chuyển / ngoài biển thoáng: bắt cả giật nhanh đa điểm lẫn giật lùi chậm
+                multiPointGlitch = (#clusters >= 2 and revisitCount >= 5 and totalPath >= 320 and efficiency <= 0.30)
+                reversalGlitch = (reversals >= 6 and totalPath >= 360 and efficiency <= 0.22)
             end
 
-            if rubberStrikes >= ANTI_RUBBER.requiredStrikes then
-                rubberStrikes = 0
-                lastRubberReset = now
+            if multiPointGlitch or reversalGlitch then
+                State.rubberStrikes = State.rubberStrikes + 1
+            else
+                State.rubberStrikes = math.max(0, State.rubberStrikes - 1)
+            end
+
+            if State.rubberStrikes >= ANTI_RUBBER.requiredStrikes then
+                State.rubberStrikes = 0
+                State.lastRubberReset = now
+                local tag = multiPointGlitch and "giật đa điểm" or "đảo hướng liên tục"
                 local detail = string.format(
-                    "lộ lỗi giật %.0f studs, tiến %.0f studs, đảo %d lần/%.0fs",
-                    totalPath, netDist, reversals, ANTI_RUBBER.windowSec
+                    "%s: %d cụm, lặp %d lần, %d cú nhảy, %.0f studs (hiệu suất %.0f%%), đảo %d lần/%.0fs",
+                    tag, #clusters, revisitCount, bigJumpCount, totalPath, efficiency * 100, reversals, ANTI_RUBBER.windowSec
                 )
                 doSafeReset("ANTI_KICK", detail)
             end
@@ -2064,16 +2305,12 @@ end)
 
 -- ===== MODULE: ESP THUYỀN CỦA TÔI / ĐẢO SỰ KIỆN BIỂN / TRÁI ÁC QUỶ =====
 local function getESPFolder()
-    if espFolder and espFolder.Parent then return espFolder end
+    if State.espFolder and State.espFolder.Parent then return State.espFolder end
     local f = Instance.new("Folder")
     f.Name = "dnt86210_ESP"
-    pcall(function()
-        f.Parent = (gethui and gethui()) or CoreGui
-    end)
-    if not f.Parent then
-        f.Parent = player:FindFirstChild("PlayerGui")
-    end
-    espFolder = f
+    pcall(function() f.Parent = (gethui and gethui()) or CoreGui end)
+    if not f.Parent then f.Parent = player:FindFirstChild("PlayerGui") end
+    State.espFolder = f
     return f
 end
 
@@ -2081,15 +2318,16 @@ local function updateESPItem(target, labelText, color)
     if not target or not target.Parent then return end
     local adornee = target
     if target:IsA("Model") then
-        adornee = target.PrimaryPart or target:FindFirstChild("VehicleSeat") or target:FindFirstChild("Handle") or target:FindFirstChildWhichIsA("BasePart", true)
+        adornee = target.PrimaryPart or target:FindFirstChild("VehicleSeat")
+            or target:FindFirstChild("Handle") or target:FindFirstChildWhichIsA("BasePart", true)
     end
     if not adornee or not adornee:IsA("BasePart") then return end
 
-    local bb = espObjects[target]
+    local bb = State.espObjects[target]
     if not bb or not bb.Parent then
         bb = Instance.new("BillboardGui")
         bb.AlwaysOnTop = true
-        bb.Size = UDim2.new(0, 180, 0, 32)
+        bb.Size = UDim2.new(0, 220, 0, 32)
         bb.StudsOffset = Vector3.new(0, 4, 0)
         bb.Adornee = adornee
         bb.Parent = getESPFolder()
@@ -2099,11 +2337,11 @@ local function updateESPItem(target, labelText, color)
         txt.Size = UDim2.new(1, 0, 1, 0)
         txt.BackgroundTransparency = 1
         txt.Font = Enum.Font.GothamBold
-        txt.TextSize = 12
+        txt.TextSize = 11
         txt.TextStrokeTransparency = 0.25
         txt.TextColor3 = color
         txt.Text = labelText
-        espObjects[target] = bb
+        State.espObjects[target] = bb
     else
         bb.Adornee = adornee
         local lbl = bb:FindFirstChild("Lbl")
@@ -2115,27 +2353,25 @@ local function updateESPItem(target, labelText, color)
 end
 
 task.spawn(function()
-    while active do
+    while State.active do
         task.wait(0.6)
-        if not active then break end
+        if not State.active then break end
         local char = player.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local keepSet = {}
 
         if hrp then
-            -- 1. ESP Thuyền của tôi
-            if Settings.espBoat and myBoat and myBoat.Parent then
-                local pos = getObjectPos(myBoat)
+            if Settings.espBoat and State.myBoat and State.myBoat.Parent then
+                local pos = getObjectPos(State.myBoat)
                 if pos then
                     local dist = studsToMeters((pos - hrp.Position).Magnitude)
-                    updateESPItem(myBoat, string.format("⛵ Thuyền của tôi [%dm]", dist), Color3.fromRGB(90, 200, 255))
-                    keepSet[myBoat] = true
+                    updateESPItem(State.myBoat, string.format("⛵ Thuyền của tôi [%dm]", dist), Color3.fromRGB(90, 200, 255))
+                    keepSet[State.myBoat] = true
                 end
             end
 
-            -- 2. ESP Đảo sự kiện biển
             if Settings.espIsland then
-                for key, st in pairs(activeIslands) do
+                for key, st in pairs(State.activeIslands) do
                     local obj = st.obj
                     if obj and obj.Parent then
                         local pos = getObjectPos(obj)
@@ -2149,7 +2385,6 @@ task.spawn(function()
                 end
             end
 
-            -- 3. ESP Trái ác quỷ spawn trên map
             if Settings.espFruit then
                 for _, obj in ipairs(Workspace:GetChildren()) do
                     if isSpawnedFruitObj(obj) then
@@ -2164,10 +2399,10 @@ task.spawn(function()
             end
         end
 
-        for target, bb in pairs(espObjects) do
+        for target, bb in pairs(State.espObjects) do
             if not keepSet[target] or not target.Parent then
                 pcall(function() bb:Destroy() end)
-                espObjects[target] = nil
+                State.espObjects[target] = nil
             end
         end
     end
