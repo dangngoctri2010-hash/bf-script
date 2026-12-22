@@ -4,7 +4,11 @@ if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
     env.BF_Notifier_Cleanup = nil
 end
+local STUDS_PER_METER = 7.3 -- Blox Fruits: ~7.3 studs = 1m (khớp đồng hồ 13695m trên màn hình)
 
+local function studsToMeters(studs)
+    return math.floor((tonumber(studs) or 0) / STUDS_PER_METER)
+end
 local HUB_NAME = "dnt86210"
 local LOGO_IMAGE_ID = "rbxassetid://88063678791667"
 local LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg"
@@ -325,7 +329,7 @@ local function getDistanceText(obj)
     local char = player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     if targetPos and hrp then
-        return string.format(" • Khoảng cách: **%dm**", math.floor((targetPos - hrp.Position).Magnitude))
+        return string.format(" • Khoảng cách: **%dm**", studsToMeters((targetPos - hrp.Position).Magnitude))
     end
     return ""
 end
@@ -365,7 +369,7 @@ local function getTikiDistanceText()
     if not tikiPos then
         tikiPos = TIKI_FALLBACK_POS
     end
-    return string.format("%dm", math.floor((tikiPos - hrp.Position).Magnitude))
+        return string.format("%dm", studsToMeters((tikiPos - hrp.Position).Magnitude))
 end
 
 -- Chu kỳ trăng 1/8 -> 8/8 (3/8 = Cận Full Moon, 4/8 = FULL MOON)
@@ -1537,7 +1541,7 @@ local function grabSpawnedFruit(obj)
 
         local speed = GRAB_SPEEDS[Settings.grabSpeedIdx] or 220
         local targetPos = handle.Position + Vector3.new(0, 1.5, 0)
-        local dist = (targetPos - hrp.Position).Magnitude
+        local dist = studsToMeters((pos - hrp.Position).Magnitude)
         local duration = math.clamp(dist / speed, 0.25, 45)
 
         local tween = TweenService:Create(
@@ -2026,7 +2030,7 @@ task.spawn(function()
                         local pos = getObjectPos(obj)
                         if pos then
                             local meta = ISLAND_META[key]
-                            local dist = math.floor((pos - hrp.Position).Magnitude)
+                           local dist = studsToMeters((pos - hrp.Position).Magnitude)
                             updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, dist), Color3.fromRGB(255, 220, 75))
                             keepSet[obj] = true
                         end
@@ -2040,7 +2044,7 @@ task.spawn(function()
                     if isSpawnedFruitObj(obj) then
                         local pos = getObjectPos(obj)
                         if pos then
-                            local dist = math.floor((pos - hrp.Position).Magnitude)
+                            local dist = studsToMeters((pos - hrp.Position).Magnitude)
                             updateESPItem(obj, string.format("🍎 %s [%dm]", obj.Name, dist), Color3.fromRGB(95, 255, 130))
                             keepSet[obj] = true
                         end
