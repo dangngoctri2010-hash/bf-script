@@ -1,4 +1,4 @@
--- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband Auto Reset
+-- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband Auto Reset (Full Version)
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -729,7 +729,7 @@ pcall(function()
         return btn, valLbl
     end
 
-    -- Tab 1: Sea Event (thêm nút thông báo Reset nhân vật: OFF / NOTI / TAG)
+    -- Tab 1: Sea Event
     makeTriBtn(pageSea, "Hạ Sea Beast / Terrorshark", "Kill", 1)
     makeTriBtn(pageSea, "Đảo sự kiện & Full Moon", "Island", 2)
     makeTriBtn(pageSea, "Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
@@ -762,7 +762,7 @@ pcall(function()
     end)
     table.insert(accentBadges, grabSpeedValLbl)
 
-    -- Tab 4: Setting (thêm nút BẬT/TẮT Chống giật Auto Reset)
+    -- Tab 4: Setting
     local _, autoValLbl = makeActionBtn(pageSetting, "Auto Execute Rejoin", Settings.autoExecute and "BẬT" or "TẮT", 1, function(_, valLbl)
         Settings.autoExecute = not Settings.autoExecute
         valLbl.Text = Settings.autoExecute and "BẬT" or "TẮT"
@@ -1506,7 +1506,6 @@ end)
 local function classifyEnemy(folderName, m)
     if not m or not m:IsA("Model") then return nil end
     local n = string.lower(tostring(m.Name)):gsub("[%s_%-]", "")
-    -- Kiểm tra Terrorshark trước vì tên đặc trưng hơn
     if n:find("terrorshark") or n:find("terror") then
         return "TS"
     end
@@ -1596,7 +1595,64 @@ task.spawn(function()
                 dFrag = curFrag - f0
                 now = os.clock()
 
-                
+                if (now - lastKillReport) >= 2.5 then
+                    local chosenInfo, bestScore = nil, -1
+
+                    -- 1. Ưu tiên tuyệt đối quái VỪA CHẾT / BIẾN MẤT (removedAt <= 18s)
+                    for _, info in pairs(activeEntities) do
+                        if not info.counted and info.removedAt and (now - info.removedAt) <= 18 then
+                            local score = info.removedAt
+                            if info.kind == "TS" then
+                                score = score + 2.0
+                            end
+                            if score > bestScore then
+                                bestScore = score
+                                chosenInfo = info
+                            end
+                        end
+                    end
+
+                    -- 2. Dự phòng nếu thưởng cộng trước khi model bị xóa
+                    if not chosenInfo and dBeli >= 15000 then
+                        for _, info in pairs(activeEntities) do
+                            if not info.counted and (now - info.seenAt) <= 12 then
+                                local score = info.seenAt
+                                if info.kind == "TS" then
+                                    score = score + 3.0
+                                end
+                                if score > bestScore then
+                                    bestScore = score
+                                    chosenInfo = info
+                                end
+                            end
+                        end
+                    end
+
+                    if chosenInfo then
+                        chosenInfo.counted = true
+                        lastKillReport = now
+                        if chosenInfo.kind == "TS" then
+                            tsCount = tsCount + 1
+                            updateStatus()
+                            sendWebhook(
+                                string.format("🦈 Hạ Terrorshark (#%d)", tsCount),
+                                string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()),
+                                15105570,
+                                Mode.Kill
+                            )
+                        else
+                            sbCount = sbCount + 1
+                            updateStatus()
+                            sendWebhook(
+                                string.format("🌊 Hạ Sea Beast (#%d)", sbCount),
+                                string.format("➕ **+$%s** | **+f%s**\n%s", formatNum(dBeli), formatNum(dFrag), getStatsText()),
+                                3066993,
+                                Mode.Kill
+                            )
+                        end
+                    end
+                end
+            end
 
             lastBeli, lastFrag = curBeli, curFrag
 
