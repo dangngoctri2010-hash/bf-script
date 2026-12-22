@@ -722,12 +722,14 @@ trackConn(GuiService.ErrorMessageChanged:Connect(function(msg)
 end))
 
 -- Đảo sự kiện
+-- Đảo sự kiện (quét siêu nhanh cả Locations lẫn Map + bắn webhook không chờ)
 local ISLANDS = {
     ["mirage island"] = { "🏝️", "Mirage Island", 3447003 },
     ["kitsune island"] = { "🦊", "Kitsune Island", 10181046 },
     ["frozen dimension"] = { "❄️", "Frozen Dimension", 5793266 },
     ["prehistoric island"] = { "🌋", "Prehistoric Island", 15105570 },
 }
+
 local function checkIsland(obj)
     if not active or not obj then return end
     local info = ISLANDS[string.lower(obj.Name)]
@@ -735,14 +737,43 @@ local function checkIsland(obj)
     local now = os.clock()
     if (now - (islandCooldown[obj.Name] or 0)) < 120 then return end
     islandCooldown[obj.Name] = now
-    sendWebhook(info[1] .. " Phát hiện " .. info[2] .. "!", getStatsText(), info[3], Mode.Island)
+    task.spawn(function()
+        sendWebhook(info[1] .. " Phát hiện " .. info[2] .. "!", getStatsText(), info[3], Mode.Island)
+    end)
 end
+
+local function watchIslandFolder(folder)
+    if not folder then return end
+    for _, v in ipairs(folder:GetChildren()) do
+        checkIsland(v)
+    end
+    trackConn(folder.ChildAdded:Connect(checkIsland))
+end
+
 local wo = Workspace:FindFirstChild("_WorldOrigin")
-local locs = wo and wo:FindFirstChild("Locations")
-if locs then
-    for _, v in ipairs(locs:GetChildren()) do checkIsland(v) end
-    trackConn(locs.ChildAdded:Connect(checkIsland))
-end
+watchIslandFolder(wo and wo:FindFirstChild("Locations"))
+watchIslandFolder(Workspace:FindFirstChild("Map"))
+
+-- Dự phòng quét nhanh mỗi 0.35s để bắt đảo vừa load tầm xa (không chờ event)
+task.spawn(function()
+    while active do
+        task.wait(0.35)
+        local w = Workspace:FindFirstChild("_WorldOrigin")
+        local l = w and w:FindFirstChild("Locations")
+        if l then
+            for _, v in ipairs(l:GetChildren()) do
+                checkIsland(v)
+            end
+        end
+        local m = Workspace:FindFirstChild("Map")
+        if m then
+            for _, v in ipairs(m:GetChildren()) do
+                checkIsland(v)
+            end
+        end
+    end
+end)
+
 
 -- Trái dư / random (mỗi trái chỉ báo 1 lần)
 local function isFruit(name)
