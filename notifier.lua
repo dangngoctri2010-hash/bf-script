@@ -604,17 +604,28 @@ pcall(function()
 end)
 
 -- Moon Phase (chỉ báo khi 7/8 cận Full Moon hoặc 8/8 Full Moon)
+-- Chu kỳ chuẩn Blox Fruits (1/8 -> 8/8, trong đó 3/8 = cận Full Moon, 4/8 = Full Moon)
 local MOON_MAP_8 = {
-    ["9709135895"] = 1, ["9709139597"] = 2, ["9709150401"] = 3, ["9709143733"] = 4,
-    ["9709149052"] = 5, ["9709149680"] = 6, ["9709150086"] = 7, ["9709149431"] = 8,
+    ["9709135895"] = 1, -- 1/8 (Trăng non)
+    ["9709139597"] = 2, -- 2/8
+    ["9709149052"] = 3, -- 3/8 (Cận Full Moon)
+    ["9709149431"] = 4, -- 4/8 (FULL MOON)
+    ["9709149680"] = 5, -- 5/8
+    ["9709150086"] = 6, -- 6/8
+    ["9709150401"] = 7, -- 7/8
+    ["9709143733"] = 8, -- 8/8
 }
 
 local function getMoonState()
     local sky = Lighting:FindFirstChildOfClass("Sky")
     local id = sky and tostring(sky.MoonTextureId or ""):match("%d+")
-    local phase = id and MOON_MAP_8[id]
-    return phase, (phase == 8), (phase == 7)
+    local phase = id and MOON_MAP_8[id] or nil
+    local text = phase and (tostring(phase) .. "/8") or "Không rõ"
+    return phase, text, (phase == 4), (phase == 3)
 end
+
+
+local lastMoonAlertPhase = nil
 
 task.spawn(function()
     while active do
@@ -623,21 +634,19 @@ task.spawn(function()
         local nightNow = (t >= 18 or t < 6)
         if nightNow and not isCurrentlyNight then
             isCurrentlyNight = true
-            nightCount += 1
             updateStatus()
-            local phase, isFull, isNearFull = getMoonState()
-            if phase then
-                local key = tostring(nightCount) .. ":" .. tostring(phase)
-                if isFull and lastMoonAlertKey ~= key then
-                    lastMoonAlertKey = key
-                    sendWebhook("🌕 FULL MOON (8/8) • Đêm #" .. nightCount, getStatsText(), 16766720, 2)
-                elseif isNearFull and lastMoonAlertKey ~= key then
-                    lastMoonAlertKey = key
-                    sendWebhook("🌖 Đêm cận Full Moon (7/8) • Đêm #" .. nightCount, getStatsText(), 15844367, Mode.Island)
+            local phase, moonText, isFull, isNearFull = getMoonState()
+            if phase and lastMoonAlertPhase ~= phase then
+                lastMoonAlertPhase = phase
+                if isFull then
+                    sendWebhook("🌕 FULL MOON (4/8)!", getStatsText(), 16766720, 2)
+                elseif isNearFull then
+                    sendWebhook("🌖 Cận Full Moon (3/8)!", "Đêm kế tiếp sẽ là Full Moon (4/8).\n" .. getStatsText(), 15844367, Mode.Island)
                 end
             end
         elseif not nightNow and isCurrentlyNight then
             isCurrentlyNight = false
+            lastMoonAlertPhase = nil
             updateStatus()
         end
     end
