@@ -1831,138 +1831,55 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ANTI-RUBBERBAND + MẤT THUYỀN 1P AUTO RESET + THÔNG BÁO RESET =====
+-- ===== MODULE: ANTI-RUBBERBAND (CHẶT HƠN - LỘ RÕ MỚI RESET) =====
 local ANTI_RUBBER = {
-    windowSec = 5.0,
-    sampleInterval = 0.25,
-    minTotalPath = 180,
-    maxEfficiency = 0.22,
-    minReversals = 5,
-    cooldownSec = 45,
+    windowSec = 10.0,         -- Kéo dài cửa sổ theo dõi để lọc rung lắc giao tranh
+    sampleInterval = 0.35,    -- Giảm tần suất lấy mẫu để tránh nhiễu
+    minTotalPath = 360,       -- Phải quăng giật quãng đường dài mới tính
+    maxEfficiency = 0.12,     -- Tiến thực tế rất ít so với tổng quãng đường
+    minReversals = 8,         -- Đổi ngược đầu liên tục mới coi là flapping thật
+    requiredStrikes = 3,      -- Phải dính đủ 3 nhịp liên tiếp (~1s+) mới reset
+    minStepDist = 14,         -- Bỏ qua lắc thuyền / spam skill / đẩy nhẹ
+    dotThreshold = -0.55,     -- Chỉ tính pha quay đầu gần như 180 độ
+    enemySafeRadius = 260,    -- Có Sea Beast / Terrorshark gần thì tạm hoãn reset
+    cooldownSec = 60,         -- Chờ lâu hơn sau mỗi lần reset
 }
 
-local function doSafeReset(kind, detail)
-    local char = player.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return end
+local rubberStrikes = 0
 
-    resetCount = resetCount + 1
-    lastSelfResetAt = os.clock()
-    lastSelfResetKind = kind or "ANTI_KICK"
-    lastSelfResetDetail = detail or ""
-    table.clear(posHistory)
-
-    pcall(function()
-        hum.Health = 0
-    end)
-end
-
-local function bindDeathWatcher(char)
-    if not active or not char then return end
-    local hum = char:WaitForChild("Humanoid", 10)
-    if not hum then return end
-
-    trackConn(hum.Died:Connect(function()
-        if not active then return end
-        local now = os.clock()
-        if (now - lastDeathNotifiedAt) < 3 then return end
-        lastDeathNotifiedAt = now
-
-        local isSelfReset = (now - lastSelfResetAt) <= 8
-        local boatAlive = hasAliveBoat()
-        local reasonText, titleText, colorCode
-
-        if isSelfReset and lastSelfResetKind == "ANTI_KICK" then
-            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
-            reasonText = "Reset để anti kick"
-            if lastSelfResetDetail ~= "" then
-                reasonText = reasonText .. " (" .. lastSelfResetDetail .. ")"
-            end
-            colorCode = 15844367
-        elseif isSelfReset and lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
-            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
-            reasonText = "Reset do mất thuyền (quá 1p chưa reset - script lỗi)"
-            colorCode = 15105570
-        elseif not boatAlive then
-            titleText = "⚠️ Reset nhân vật!"
-            reasonText = "Reset do mất thuyền"
-            colorCode = 15158332
-        else
-            titleText = "👤 Reset nhân vật!"
-            reasonText = "Reset do chủ reset"
-            colorCode = 3447003
-        end
-
-        lastSelfResetAt = 0
-        lastSelfResetKind = ""
-        lastSelfResetDetail = ""
-        boatLostAt = nil
-
-        sendWebhook(
-            titleText,
-            string.format("📌 **Lý do:** %s\n%s", reasonText, getStatsText()),
-            colorCode,
-            Mode.Reset
-        )
-    end))
-end
-
-if player.Character then
-    task.spawn(bindDeathWatcher, player.Character)
-end
-trackConn(player.CharacterAdded:Connect(function(char)
-    task.spawn(bindDeathWatcher, char)
-end))
-
--- Vòng lặp theo dõi thuyền của tôi (mất thuyền quá 60s -> tự reset nếu bật trong Setting)
-task.spawn(function()
-    while active do
-        task.wait(1.0)
-        if not active then break end
-        local now = os.clock()
-        local found = findMyBoat()
-        if found then
-            local bh = found:FindFirstChildOfClass("Humanoid")
-            if not bh or bh.Health > 0 then
-                myBoat = found
-                hadBoat = true
-                boatLostAt = nil
-            else
-                if hadBoat and not boatLostAt then
-                    boatLostAt = now
+local function hasNearbySeaEnemy(hrp)
+    if not hrp then return false end
+    for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
+        local folder = Workspace:FindFirstChild(folderName)
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if m:IsA("Model") then
+                    local kind = classifyEnemy(folderName, m)
+                    if kind then
+                        local pos = getObjectPos(m)
+                        if pos and (pos - hrp.Position).Magnitude <= ANTI_RUBBER.enemySafeRadius then
+                            return true
+                        end
+                    end
                 end
             end
-        else
-            if hadBoat and not boatLostAt then
-                boatLostAt = now
-            end
-        end
-
-        if Settings.lostBoatAutoReset
-            and boatLostAt
-            and (now - boatLostAt) >= 60
-            and (now - lastBoatAutoReset) >= 45
-            and not isGrabbingFruit then
-            lastBoatAutoReset = now
-            boatLostAt = nil
-            hadBoat = false
-            myBoat = nil
-            doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
         end
     end
-end)
+    return false
+end
 
--- Vòng lặp chống giật Anti-Rubberband
 task.spawn(function()
     while active do
         task.wait(ANTI_RUBBER.sampleInterval)
         if not active or not Settings.antiRubberReset then
+            rubberStrikes = 0
             table.clear(posHistory)
             continue
         end
 
         local now = os.clock()
         if (now - lastRubberReset) < ANTI_RUBBER.cooldownSec or isGrabbingFruit then
+            rubberStrikes = 0
             table.clear(posHistory)
             continue
         end
@@ -1971,7 +1888,13 @@ task.spawn(function()
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hrp or not hum or hum.Health <= 0 then
+            rubberStrikes = 0
             table.clear(posHistory)
+            continue
+        end
+
+        if hasNearbySeaEnemy(hrp) then
+            rubberStrikes = 0
             continue
         end
 
@@ -1980,7 +1903,7 @@ task.spawn(function()
             table.remove(posHistory, 1)
         end
 
-        if #posHistory >= 10 then
+        if #posHistory >= 16 then
             local totalPath = 0
             local reversals = 0
             local prevDir = nil
@@ -1988,10 +1911,10 @@ task.spawn(function()
             for i = 2, #posHistory do
                 local delta = posHistory[i].p - posHistory[i - 1].p
                 local dist = delta.Magnitude
-                if dist >= 8 then
+                if dist >= ANTI_RUBBER.minStepDist then
                     totalPath = totalPath + dist
                     local dir = delta.Unit
-                    if prevDir and prevDir:Dot(dir) < -0.35 then
+                    if prevDir and prevDir:Dot(dir) < ANTI_RUBBER.dotThreshold then
                         reversals = reversals + 1
                     end
                     prevDir = dir
@@ -2001,12 +1924,21 @@ task.spawn(function()
             local netDist = (posHistory[#posHistory].p - posHistory[1].p).Magnitude
             local efficiency = totalPath > 0 and (netDist / totalPath) or 1
 
-            if totalPath >= ANTI_RUBBER.minTotalPath
+            local isFlapping = totalPath >= ANTI_RUBBER.minTotalPath
                 and efficiency <= ANTI_RUBBER.maxEfficiency
-                and reversals >= ANTI_RUBBER.minReversals then
+                and reversals >= ANTI_RUBBER.minReversals
+
+            if isFlapping then
+                rubberStrikes = rubberStrikes + 1
+            else
+                rubberStrikes = math.max(0, rubberStrikes - 1)
+            end
+
+            if rubberStrikes >= ANTI_RUBBER.requiredStrikes then
+                rubberStrikes = 0
                 lastRubberReset = now
                 local detail = string.format(
-                    "đi %.0f studs, tiến %.0f studs, đảo hướng %d lần/%.0fs",
+                    "lộ lỗi giật %.0f studs, tiến %.0f studs, đảo %d lần/%.0fs",
                     totalPath, netDist, reversals, ANTI_RUBBER.windowSec
                 )
                 doSafeReset("ANTI_KICK", detail)
