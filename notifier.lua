@@ -1,4 +1,4 @@
--- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband Auto Reset (Full Version)
+-- dnt86210 Hub - Blox Fruits Notifier + Auto Grab Fruit + Anti-Rubberband + Boat Watch + ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -71,6 +71,10 @@ local Settings = {
     autoGrabFruit = false,
     grabSpeedIdx = 2,
     antiRubberReset = true,
+    lostBoatAutoReset = true,
+    espBoat = true,
+    espIsland = true,
+    espFruit = true,
 }
 
 pcall(function()
@@ -85,12 +89,17 @@ pcall(function()
                 end
             end
             if type(decoded.settings) == "table" then
-                if type(decoded.settings.autoExecute) == "boolean" then Settings.autoExecute = decoded.settings.autoExecute end
-                if type(decoded.settings.themeIdx) == "number" and THEMES[decoded.settings.themeIdx] then Settings.themeIdx = decoded.settings.themeIdx end
-                if type(decoded.settings.scaleIdx) == "number" and SCALES[decoded.settings.scaleIdx] then Settings.scaleIdx = decoded.settings.scaleIdx end
-                if type(decoded.settings.autoGrabFruit) == "boolean" then Settings.autoGrabFruit = decoded.settings.autoGrabFruit end
-                if type(decoded.settings.grabSpeedIdx) == "number" and GRAB_SPEEDS[decoded.settings.grabSpeedIdx] then Settings.grabSpeedIdx = decoded.settings.grabSpeedIdx end
-                if type(decoded.settings.antiRubberReset) == "boolean" then Settings.antiRubberReset = decoded.settings.antiRubberReset end
+                local s = decoded.settings
+                if type(s.autoExecute) == "boolean" then Settings.autoExecute = s.autoExecute end
+                if type(s.themeIdx) == "number" and THEMES[s.themeIdx] then Settings.themeIdx = s.themeIdx end
+                if type(s.scaleIdx) == "number" and SCALES[s.scaleIdx] then Settings.scaleIdx = s.scaleIdx end
+                if type(s.autoGrabFruit) == "boolean" then Settings.autoGrabFruit = s.autoGrabFruit end
+                if type(s.grabSpeedIdx) == "number" and GRAB_SPEEDS[s.grabSpeedIdx] then Settings.grabSpeedIdx = s.grabSpeedIdx end
+                if type(s.antiRubberReset) == "boolean" then Settings.antiRubberReset = s.antiRubberReset end
+                if type(s.lostBoatAutoReset) == "boolean" then Settings.lostBoatAutoReset = s.lostBoatAutoReset end
+                if type(s.espBoat) == "boolean" then Settings.espBoat = s.espBoat end
+                if type(s.espIsland) == "boolean" then Settings.espIsland = s.espIsland end
+                if type(s.espFruit) == "boolean" then Settings.espFruit = s.espFruit end
             end
         end
     end
@@ -169,9 +178,20 @@ local lastGrabbedAt = 0
 local posHistory = {}
 local lastRubberReset = 0
 local lastSelfResetAt = 0
+local lastSelfResetKind = "" -- "ANTI_KICK" | "LOST_BOAT_TIMEOUT"
 local lastSelfResetDetail = ""
 local lastDeathNotifiedAt = 0
 local resetCount = 0
+
+-- Theo dõi thuyền của tôi
+local myBoat = nil
+local hadBoat = false
+local boatLostAt = nil
+local lastBoatAutoReset = 0
+
+-- ESP cache
+local espFolder = nil
+local espObjects = {} -- [instance] = BillboardGui
 
 local lastKillReport = 0
 local lastEnergyAlert = 0
@@ -228,10 +248,22 @@ local function cleanupGrabState()
     table.clear(grabSavedCollide)
 end
 
+local function clearAllESP()
+    for target, bb in pairs(espObjects) do
+        pcall(function() bb:Destroy() end)
+        espObjects[target] = nil
+    end
+    if espFolder then
+        pcall(function() espFolder:Destroy() end)
+        espFolder = nil
+    end
+end
+
 local function stopScript()
     if not active then return end
     active = false
     cleanupGrabState()
+    clearAllESP()
     isGrabbingFruit = false
     table.clear(posHistory)
     for _, c in ipairs(connections) do
@@ -298,6 +330,44 @@ local function getDistanceText(obj)
     return ""
 end
 
+-- Tọa độ dự phòng Tiki Outpost (Sea 3) nếu chưa tìm thấy object trong map
+local TIKI_FALLBACK_POS = Vector3.new(-16218, 9, 445)
+
+local function getTikiDistanceText()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return "Không rõ" end
+
+    local tikiPos = nil
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    if locs then
+        for _, v in ipairs(locs:GetChildren()) do
+            local n = string.lower(v.Name)
+            if n:find("tiki") then
+                tikiPos = getObjectPos(v)
+                if tikiPos then break end
+            end
+        end
+    end
+    if not tikiPos then
+        local mapF = Workspace:FindFirstChild("Map")
+        if mapF then
+            for _, v in ipairs(mapF:GetChildren()) do
+                local n = string.lower(v.Name)
+                if n:find("tiki") then
+                    tikiPos = getObjectPos(v)
+                    if tikiPos then break end
+                end
+            end
+        end
+    end
+    if not tikiPos then
+        tikiPos = TIKI_FALLBACK_POS
+    end
+    return string.format("%dm", math.floor((tikiPos - hrp.Position).Magnitude))
+end
+
 -- Chu kỳ trăng 1/8 -> 8/8 (3/8 = Cận Full Moon, 4/8 = FULL MOON)
 local MOON_MAP_8 = {
     ["9709135895"] = 1,
@@ -331,8 +401,8 @@ local function getStatsText()
     local floorText = currentFloor > 0 and tostring(currentFloor) or "-"
     local _, moonText = getMoonState()
     return string.format(
-        "👤 Nhân vật: **%s**\n🌙 Đêm: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
-        player.Name, moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
+        "👤 Nhân vật: **%s**\n📍 Cách Tiki Outpost: **%s**\n🌙 Đêm: **%s**\n💰 Beli: **$%s**\n🟣 Fragments: **f%s**\n🏰 Dungeon: **%d** (Màn **%s**)\n🌊 Sea Beast: **%d** | 🦈 Terrorshark: **%d**",
+        player.Name, getTikiDistanceText(), moonText, formatNum(getDataValue("Beli")), formatNum(getDataValue("Fragments")), dungeonCount, floorText, sbCount, tsCount
     )
 end
 
@@ -341,8 +411,8 @@ local function updateStatus()
         local fTxt = currentFloor > 0 and ("Màn " .. currentFloor) or "Màn -"
         local _, _, moonShort = getMoonState()
         statusLblRef.Text = string.format(
-            "Đêm: %s • Dungeon: %d (%s) • Sea Beast: %d • Terrorshark: %d",
-            moonShort, dungeonCount, fTxt, sbCount, tsCount
+            "Đêm: %s • Tiki: %s • SB: %d • TS: %d • DG: %d (%s)",
+            moonShort, getTikiDistanceText(), sbCount, tsCount, dungeonCount, fTxt
         )
     end
 end
@@ -476,6 +546,64 @@ local function attachDraggable(obj, onTap)
     end))
 end
 
+-- Helper kiểm tra thuyền của tôi
+local function isBoatOwnedByMe(boat)
+    if not boat or not boat:IsA("Model") then return false end
+    local owner = boat:FindFirstChild("Owner")
+    if owner then
+        if owner:IsA("ObjectValue") and owner.Value == player then return true end
+        if owner:IsA("StringValue") and owner.Value == player.Name then return true end
+    end
+    local ownerAttr = boat:GetAttribute("Owner")
+    if ownerAttr == player.Name or ownerAttr == player.UserId then
+        return true
+    end
+    if boat.Name:find(player.Name) then
+        return true
+    end
+    return false
+end
+
+local function findMyBoat()
+    -- 1. Đang ngồi trực tiếp trên thuyền
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.SeatPart then
+        local seat = hum.SeatPart
+        local boats = Workspace:FindFirstChild("Boats")
+        if boats and seat:IsDescendantOf(boats) then
+            local cur = seat
+            while cur and cur.Parent ~= boats do
+                cur = cur.Parent
+            end
+            if cur then
+                return cur
+            end
+        end
+    end
+    -- 2. Nếu boat cũ vẫn còn tồn tại trong Workspace.Boats
+    local boats = Workspace:FindFirstChild("Boats")
+    if boats then
+        if myBoat and myBoat.Parent == boats then
+            return myBoat
+        end
+        for _, b in ipairs(boats:GetChildren()) do
+            if isBoatOwnedByMe(b) then
+                return b
+            end
+        end
+    end
+    return nil
+end
+
+local function hasAliveBoat()
+    local b = findMyBoat()
+    if not b or not b.Parent then return false end
+    local bh = b:FindFirstChildOfClass("Humanoid")
+    if bh and bh.Health <= 0 then return false end
+    return true
+end
+
 -- UI 4 tab ngang (Sea Event | Dungeon | Fruit | Setting) + viền RGB
 pcall(function()
     for _, container in ipairs({
@@ -535,7 +663,7 @@ pcall(function()
     local menu = Instance.new("Frame")
     menu.Name = "MainMenu"
     menu.AnchorPoint = Vector2.new(0.5, 0.5)
-    menu.Size = UDim2.new(0, 468, 0, 284)
+    menu.Size = UDim2.new(0, 468, 0, 326)
     menu.Position = UDim2.new(0.5, 0, 0.5, 0)
     menu.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
     menu.BorderSizePixel = 0
@@ -609,15 +737,19 @@ pcall(function()
 
     local pages, tabBtns = {}, {}
     local function createPage(name)
-        local p = Instance.new("Frame", menu)
+        local p = Instance.new("ScrollingFrame", menu)
         p.Name = name
         p.Size = UDim2.new(1, -16, 1, -112)
         p.Position = UDim2.new(0, 8, 0, 62)
         p.BackgroundTransparency = 1
+        p.BorderSizePixel = 0
+        p.ScrollBarThickness = 3
+        p.CanvasSize = UDim2.new(0, 0, 0, 0)
+        p.AutomaticCanvasSize = Enum.AutomaticSize.Y
         p.Visible = false
         local grid = Instance.new("UIGridLayout", p)
-        grid.CellSize = UDim2.new(0.49, -2, 0, 46)
-        grid.CellPadding = UDim2.new(0, 8, 0, 8)
+        grid.CellSize = UDim2.new(0.49, -3, 0, 42)
+        grid.CellPadding = UDim2.new(0, 8, 0, 7)
         grid.SortOrder = Enum.SortOrder.LayoutOrder
         pages[name] = p
         return p
@@ -705,19 +837,19 @@ pcall(function()
         table.insert(actionBtns, btn)
 
         local lbl = Instance.new("TextLabel", btn)
-        lbl.Size = UDim2.new(1, -92, 1, 0)
+        lbl.Size = UDim2.new(1, -88, 1, 0)
         lbl.Position = UDim2.new(0, 10, 0, 0)
         lbl.BackgroundTransparency = 1
         lbl.Text = labelText
         lbl.TextColor3 = Color3.fromRGB(240, 243, 255)
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 10
+        lbl.TextSize = 9.5
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.TextTruncate = Enum.TextTruncate.AtEnd
 
         local valLbl = Instance.new("TextLabel", btn)
-        valLbl.Size = UDim2.new(0, 76, 0, 22)
-        valLbl.Position = UDim2.new(1, -82, 0.5, -11)
+        valLbl.Size = UDim2.new(0, 72, 0, 22)
+        valLbl.Position = UDim2.new(1, -78, 0.5, -11)
         valLbl.BackgroundColor3 = th.accent
         valLbl.Text = initVal
         valLbl.TextColor3 = Color3.new(1, 1, 1)
@@ -767,9 +899,7 @@ pcall(function()
         Settings.autoExecute = not Settings.autoExecute
         valLbl.Text = Settings.autoExecute and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.autoExecute and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        if Settings.autoExecute then
-            setupQueueOnTeleport()
-        end
+        if Settings.autoExecute then setupQueueOnTeleport() end
         saveConfig()
     end)
 
@@ -811,9 +941,35 @@ pcall(function()
         Settings.antiRubberReset = not Settings.antiRubberReset
         valLbl.Text = Settings.antiRubberReset and "BẬT" or "TẮT"
         valLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
-        if not Settings.antiRubberReset then
-            table.clear(posHistory)
-        end
+        if not Settings.antiRubberReset then table.clear(posHistory) end
+        saveConfig()
+    end)
+
+    local _, lostBoatValLbl = makeActionBtn(pageSetting, "Mất thuyền 1p tự Reset", Settings.lostBoatAutoReset and "BẬT" or "TẮT", 6, function(_, valLbl)
+        Settings.lostBoatAutoReset = not Settings.lostBoatAutoReset
+        valLbl.Text = Settings.lostBoatAutoReset and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.lostBoatAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        saveConfig()
+    end)
+
+    local _, espBoatValLbl = makeActionBtn(pageSetting, "ESP Thuyền của tôi", Settings.espBoat and "BẬT" or "TẮT", 7, function(_, valLbl)
+        Settings.espBoat = not Settings.espBoat
+        valLbl.Text = Settings.espBoat and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.espBoat and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        saveConfig()
+    end)
+
+    local _, espIslandValLbl = makeActionBtn(pageSetting, "ESP Đảo sự kiện biển", Settings.espIsland and "BẬT" or "TẮT", 8, function(_, valLbl)
+        Settings.espIsland = not Settings.espIsland
+        valLbl.Text = Settings.espIsland and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.espIsland and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        saveConfig()
+    end)
+
+    local _, espFruitValLbl = makeActionBtn(pageSetting, "ESP Trái ác quỷ", Settings.espFruit and "BẬT" or "TẮT", 9, function(_, valLbl)
+        Settings.espFruit = not Settings.espFruit
+        valLbl.Text = Settings.espFruit and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.espFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         saveConfig()
     end)
 
@@ -863,6 +1019,10 @@ pcall(function()
         autoValLbl.BackgroundColor3 = Settings.autoExecute and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         grabValLbl.BackgroundColor3 = Settings.autoGrabFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         antiRubberValLbl.BackgroundColor3 = Settings.antiRubberReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        lostBoatValLbl.BackgroundColor3 = Settings.lostBoatAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        espBoatValLbl.BackgroundColor3 = Settings.espBoat and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        espIslandValLbl.BackgroundColor3 = Settings.espIsland and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+        espFruitValLbl.BackgroundColor3 = Settings.espFruit and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         for _, b in ipairs(actionBtns) do
             b.BackgroundColor3 = th.btnOff
         end
@@ -939,7 +1099,7 @@ task.spawn(function()
     )
 end)
 
--- Theo dõi Đêm & Moon (3/8 cận Full Moon, 4/8 FULL MOON)
+-- Theo dõi Đêm & Moon
 local function evaluateMoonAlert()
     local phase, _, _, isFull, isNearFull = getMoonState()
     if phase and lastMoonAlertPhase ~= phase then
@@ -976,6 +1136,7 @@ task.spawn(function()
             lastMoonAlertPhase = nil
             updateStatus()
         end
+        updateStatus()
     end
 end)
 
@@ -1163,7 +1324,7 @@ local function checkIslandObj(obj)
     if not key then return nil end
     local info = ISLAND_META[key]
     if not activeIslands[key] then
-        activeIslands[key] = { lastSeen = os.clock() }
+        activeIslands[key] = { lastSeen = os.clock(), obj = obj }
         sendWebhook(
             info.icon .. " Phát hiện " .. info.label .. "!",
             getStatsText() .. getDistanceText(obj),
@@ -1172,6 +1333,7 @@ local function checkIslandObj(obj)
         )
     else
         activeIslands[key].lastSeen = os.clock()
+        activeIslands[key].obj = obj
     end
     return key
 end
@@ -1598,7 +1760,6 @@ task.spawn(function()
                 if (now - lastKillReport) >= 2.5 then
                     local chosenInfo, bestScore = nil, -1
 
-                    -- 1. Ưu tiên tuyệt đối quái VỪA CHẾT / BIẾN MẤT (removedAt <= 18s)
                     for _, info in pairs(activeEntities) do
                         if not info.counted and info.removedAt and (now - info.removedAt) <= 18 then
                             local score = info.removedAt
@@ -1612,7 +1773,6 @@ task.spawn(function()
                         end
                     end
 
-                    -- 2. Dự phòng nếu thưởng cộng trước khi model bị xóa
                     if not chosenInfo and dBeli >= 15000 then
                         for _, info in pairs(activeEntities) do
                             if not info.counted and (now - info.seenAt) <= 12 then
@@ -1671,7 +1831,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ANTI-RUBBERBAND + THÔNG BÁO RESET NHÂN VẬT =====
+-- ===== MODULE: ANTI-RUBBERBAND + MẤT THUYỀN 1P AUTO RESET + THÔNG BÁO RESET =====
 local ANTI_RUBBER = {
     windowSec = 5.0,
     sampleInterval = 0.25,
@@ -1681,15 +1841,15 @@ local ANTI_RUBBER = {
     cooldownSec = 45,
 }
 
-local function doSafeReset(detail)
+local function doSafeReset(kind, detail)
     local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return end
 
     resetCount = resetCount + 1
-    lastRubberReset = os.clock()
-    lastSelfResetAt = lastRubberReset
-    lastSelfResetDetail = detail or "Phát hiện giật vị trí"
+    lastSelfResetAt = os.clock()
+    lastSelfResetKind = kind or "ANTI_KICK"
+    lastSelfResetDetail = detail or ""
     table.clear(posHistory)
 
     pcall(function()
@@ -1708,23 +1868,35 @@ local function bindDeathWatcher(char)
         if (now - lastDeathNotifiedAt) < 3 then return end
         lastDeathNotifiedAt = now
 
-        local isAntiKick = (now - lastSelfResetAt) <= 8
+        local isSelfReset = (now - lastSelfResetAt) <= 8
+        local boatAlive = hasAliveBoat()
         local reasonText, titleText, colorCode
 
-        if isAntiKick then
+        if isSelfReset and lastSelfResetKind == "ANTI_KICK" then
             titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
             reasonText = "Reset để anti kick"
             if lastSelfResetDetail ~= "" then
                 reasonText = reasonText .. " (" .. lastSelfResetDetail .. ")"
             end
             colorCode = 15844367
-            lastSelfResetAt = 0
-            lastSelfResetDetail = ""
-        else
+        elseif isSelfReset and lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
+            titleText = string.format("🔄 Reset nhân vật (#%d)", resetCount)
+            reasonText = "Reset do mất thuyền (quá 1p chưa reset - script lỗi)"
+            colorCode = 15105570
+        elseif not boatAlive then
             titleText = "⚠️ Reset nhân vật!"
             reasonText = "Reset do mất thuyền"
             colorCode = 15158332
+        else
+            titleText = "👤 Reset nhân vật!"
+            reasonText = "Reset do chủ reset"
+            colorCode = 3447003
         end
+
+        lastSelfResetAt = 0
+        lastSelfResetKind = ""
+        lastSelfResetDetail = ""
+        boatLostAt = nil
 
         sendWebhook(
             titleText,
@@ -1742,6 +1914,45 @@ trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
+-- Vòng lặp theo dõi thuyền của tôi (mất thuyền quá 60s -> tự reset nếu bật trong Setting)
+task.spawn(function()
+    while active do
+        task.wait(1.0)
+        if not active then break end
+        local now = os.clock()
+        local found = findMyBoat()
+        if found then
+            local bh = found:FindFirstChildOfClass("Humanoid")
+            if not bh or bh.Health > 0 then
+                myBoat = found
+                hadBoat = true
+                boatLostAt = nil
+            else
+                if hadBoat and not boatLostAt then
+                    boatLostAt = now
+                end
+            end
+        else
+            if hadBoat and not boatLostAt then
+                boatLostAt = now
+            end
+        end
+
+        if Settings.lostBoatAutoReset
+            and boatLostAt
+            and (now - boatLostAt) >= 60
+            and (now - lastBoatAutoReset) >= 45
+            and not isGrabbingFruit then
+            lastBoatAutoReset = now
+            boatLostAt = nil
+            hadBoat = false
+            myBoat = nil
+            doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
+        end
+    end
+end)
+
+-- Vòng lặp chống giật Anti-Rubberband
 task.spawn(function()
     while active do
         task.wait(ANTI_RUBBER.sampleInterval)
@@ -1793,11 +2004,123 @@ task.spawn(function()
             if totalPath >= ANTI_RUBBER.minTotalPath
                 and efficiency <= ANTI_RUBBER.maxEfficiency
                 and reversals >= ANTI_RUBBER.minReversals then
+                lastRubberReset = now
                 local detail = string.format(
                     "đi %.0f studs, tiến %.0f studs, đảo hướng %d lần/%.0fs",
                     totalPath, netDist, reversals, ANTI_RUBBER.windowSec
                 )
-                doSafeReset(detail)
+                doSafeReset("ANTI_KICK", detail)
+            end
+        end
+    end
+end)
+
+-- ===== MODULE: ESP THUYỀN CỦA TÔI / ĐẢO SỰ KIỆN BIỂN / TRÁI ÁC QUỶ =====
+local function getESPFolder()
+    if espFolder and espFolder.Parent then return espFolder end
+    local f = Instance.new("Folder")
+    f.Name = "dnt86210_ESP"
+    pcall(function()
+        f.Parent = (gethui and gethui()) or CoreGui
+    end)
+    if not f.Parent then
+        f.Parent = player:FindFirstChild("PlayerGui")
+    end
+    espFolder = f
+    return f
+end
+
+local function updateESPItem(target, labelText, color)
+    if not target or not target.Parent then return end
+    local adornee = target
+    if target:IsA("Model") then
+        adornee = target.PrimaryPart or target:FindFirstChild("VehicleSeat") or target:FindFirstChild("Handle") or target:FindFirstChildWhichIsA("BasePart", true)
+    end
+    if not adornee or not adornee:IsA("BasePart") then return end
+
+    local bb = espObjects[target]
+    if not bb or not bb.Parent then
+        bb = Instance.new("BillboardGui")
+        bb.AlwaysOnTop = true
+        bb.Size = UDim2.new(0, 180, 0, 32)
+        bb.StudsOffset = Vector3.new(0, 4, 0)
+        bb.Adornee = adornee
+        bb.Parent = getESPFolder()
+
+        local txt = Instance.new("TextLabel", bb)
+        txt.Name = "Lbl"
+        txt.Size = UDim2.new(1, 0, 1, 0)
+        txt.BackgroundTransparency = 1
+        txt.Font = Enum.Font.GothamBold
+        txt.TextSize = 12
+        txt.TextStrokeTransparency = 0.25
+        txt.TextColor3 = color
+        txt.Text = labelText
+        espObjects[target] = bb
+    else
+        bb.Adornee = adornee
+        local lbl = bb:FindFirstChild("Lbl")
+        if lbl then
+            lbl.Text = labelText
+            lbl.TextColor3 = color
+        end
+    end
+end
+
+task.spawn(function()
+    while active do
+        task.wait(0.6)
+        if not active then break end
+        local char = player.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local keepSet = {}
+
+        if hrp then
+            -- 1. ESP Thuyền của tôi
+            if Settings.espBoat and myBoat and myBoat.Parent then
+                local pos = getObjectPos(myBoat)
+                if pos then
+                    local dist = math.floor((pos - hrp.Position).Magnitude)
+                    updateESPItem(myBoat, string.format("⛵ Thuyền của tôi [%dm]", dist), Color3.fromRGB(90, 200, 255))
+                    keepSet[myBoat] = true
+                end
+            end
+
+            -- 2. ESP Đảo sự kiện biển
+            if Settings.espIsland then
+                for key, st in pairs(activeIslands) do
+                    local obj = st.obj
+                    if obj and obj.Parent then
+                        local pos = getObjectPos(obj)
+                        if pos then
+                            local meta = ISLAND_META[key]
+                            local dist = math.floor((pos - hrp.Position).Magnitude)
+                            updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, dist), Color3.fromRGB(255, 220, 75))
+                            keepSet[obj] = true
+                        end
+                    end
+                end
+            end
+
+            -- 3. ESP Trái ác quỷ spawn trên map
+            if Settings.espFruit then
+                for _, obj in ipairs(Workspace:GetChildren()) do
+                    if isSpawnedFruitObj(obj) then
+                        local pos = getObjectPos(obj)
+                        if pos then
+                            local dist = math.floor((pos - hrp.Position).Magnitude)
+                            updateESPItem(obj, string.format("🍎 %s [%dm]", obj.Name, dist), Color3.fromRGB(95, 255, 130))
+                            keepSet[obj] = true
+                        end
+                    end
+                end
+            end
+        end
+
+        for target, bb in pairs(espObjects) do
+            if not keepSet[target] or not target.Parent then
+                pcall(function() bb:Destroy() end)
+                espObjects[target] = nil
             end
         end
     end
