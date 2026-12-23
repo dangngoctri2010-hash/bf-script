@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (Upgraded UI & Anti-Kick Guard Edition)
--- Safe Local Scope | Modern Card UI | Short Phone Tag/Noti | Dungeon Floor Fix (X/Y) | 4-Signal Anti-Kick Reset | Max Tiki 90km/15s | Island Lock 2500m | ESP
+-- Usagi Hub - Blox Fruits Notifier (Upgraded UI & x2 Timer Anti-Kick Edition)
+-- Safe Local Scope | Modern Card UI | Short Phone Tag/Noti | Dungeon Floor Fix (X/Y) | Relaxed x2 Timers | Max Tiki 90km/60s | Island Lock 2500m | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -22,10 +22,10 @@ local CFG = {
     STUDS_PER_METER = 7.3,
     FAR_BOAT_MIN_METERS = 3000,
     FAR_BOAT_MAX_METERS = 5000,
-    FAR_BOAT_HOLD_SEC = 6.0,
-    LOST_BOAT_SEC = 60.0,
+    FAR_BOAT_HOLD_SEC = 24.0,
+    LOST_BOAT_SEC = 180.0,
     MAX_TIKI_DIST_METERS = 90000,
-    MAX_TIKI_HOLD_SEC = 15.0,
+    MAX_TIKI_HOLD_SEC = 60.0,
     ISLAND_LOCK_RADIUS_M = 2500,
     DUNGEON_ENERGY_COST = 10,
     DUNGEON_PLACE_ID = 73902483975735,
@@ -61,7 +61,7 @@ local CFG = {
     },
     ANTI_RUBBER = {
         sampleInterval = 0.2,
-        windowSec = 6.0,
+        windowSec = 16.0,
         minSamples = 10,
         clusterRadius = 22,
         minStepDist = 14,
@@ -69,20 +69,20 @@ local CFG = {
         jumpDistMin = 32,
         jumpSpeedMin = 150,
         lagDtThreshold = 0.45,
-        enemySafeRadius = 260,
-        scoreThreshold = 5.5,
-        islandScoreThreshold = 18.0,
+        enemySafeRadius = 400,
+        scoreThreshold = 8.5,
+        islandScoreThreshold = 20.0,
         scoreGainJump = 1.2,
         scoreGainHold = 0.5,
-        decayPerTick = 0.18,
-        cooldownSec = 45,
-        maxVelSts = 350,
-        maxVelHold = 1.5,
-        voidY = -120,
-        voidHold = 1.0,
-        airHold = 14.0,
-        maxPingMs = 900,
-        pingHold = 5.0,
+        decayPerTick = 0.25,
+        cooldownSec = 180,
+        maxVelSts = 600,
+        maxVelHold = 8.0,
+        voidY = -200,
+        voidHold = 9.0,
+        airHold = 360.0,
+        maxPingMs = 1300,
+        pingHold = 24.0,
     },
 }
 
@@ -569,7 +569,7 @@ function Webhook.buildShortReason(title, desc)
         if cleanDesc:find("anti kick", 1, true) then return "Reset anti kick"
         elseif cleanDesc:find(">90km", 1, true) then return "Reset >90km"
         elseif cleanDesc:find("3000m - 5000m", 1, true) then return "Reset xa thuyền"
-        elseif cleanDesc:find("chưa reset", 1, true) then return "Reset mất thuyền (>1p)"
+        elseif cleanDesc:find("chưa reset", 1, true) then return "Reset mất thuyền (>3p)"
         elseif cleanDesc:find("do mất thuyền", 1, true) then return "Reset mất thuyền"
         elseif cleanDesc:find("chủ reset", 1, true) then return "Chủ reset"
         elseif cleanDesc:find("trong Dungeon", 1, true) then
@@ -1244,7 +1244,7 @@ do
             task.delay(1.8, function() if State.active and v.Parent then v.Text, v.BackgroundColor3 = "COPY", (CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]).accent end end)
         end))
         makeToggle(pageSetting, "Chống giật & Anti-Kick", "antiRubberReset", 5, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
-        makeToggle(pageSetting, "Mất thuyền 1p tự Reset", "lostBoatAutoReset", 6, function(on) if not on then State.boatLostAt = nil end end)
+        makeToggle(pageSetting, "Mất thuyền 3p tự Reset", "lostBoatAutoReset", 6, function(on) if not on then State.boatLostAt = nil end end)
         makeToggle(pageSetting, "Xa thuyền 3k-5k Reset", "farBoatAutoReset", 7, function(on) if not on then State.farBoatSince = nil end end)
         makeToggle(pageSetting, "Quá 90km tự Reset", "maxTikiAutoReset", 8, function() State.maxTikiSince = nil end)
         makeToggle(pageSetting, "Chống Idle Kick (AFK)", "antiAfk", 9)
@@ -1337,7 +1337,7 @@ task.spawn(function()
     Util.updateStatus()
     local startMsg = Util.isInDungeon()
         and "Đã bật chế độ theo dõi Dungeon (bắt màn X/Y, báo reset & hết NL)."
-        or "Đã bật chế độ treo SB/TS (4 dấu hiệu chống kick, giới hạn 90km, khóa đảo 2500m)."
+        or "Đã bật chế độ treo SB/TS (giãn thời gian x2 chống reset nhầm, giới hạn 90km/60s, khóa đảo 2500m)."
     Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false, nil, Util.isInDungeon() and "Chạy trong Dungeon" or "Script đã chạy")
 end)
 
@@ -1740,7 +1740,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN & 4-SIGNAL ANTI-KICK =====
+-- ===== MODULE: RESET AN TOÀN & ANTI-KICK (x2 TIMERS) =====
 local function doSafeReset(kind, detail)
     local now = os.clock()
     if isStillDisconnected(now) then return end
@@ -1776,7 +1776,7 @@ local function bindDeathWatcher(char)
             titleText, colorCode = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570
             reasonText = "Reset do đi quá xa Tiki (>90km) và không có đảo gần (2500m)" .. (State.lastSelfResetDetail ~= "" and (" (" .. State.lastSelfResetDetail .. ")") or "")
         elseif isSelfReset and State.lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
-            titleText, colorCode, reasonText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570, "Reset do mất thuyền (quá 1p chưa reset - script lỗi)"
+            titleText, colorCode, reasonText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570, "Reset do mất thuyền (quá 3p chưa reset - script lỗi)"
         elseif isSelfReset and State.lastSelfResetKind == "FAR_BOAT" then
             titleText, colorCode = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570
             reasonText = "Reset do đi xa thuyền (3000m - 5000m)" .. (State.lastSelfResetDetail ~= "" and (" (" .. State.lastSelfResetDetail .. ")") or "")
@@ -1797,7 +1797,7 @@ end
 if player.Character then task.spawn(bindDeathWatcher, player.Character) end
 Util.trackConn(player.CharacterAdded:Connect(function(char) task.spawn(bindDeathWatcher, char) end))
 
--- Vòng lặp Thuyền + Max Tiki 90km/15s
+-- Vòng lặp Thuyền + Max Tiki 90km/60s
 task.spawn(function()
     while State.active do
         task.wait(1.0)
@@ -1830,33 +1830,33 @@ task.spawn(function()
                 local distM = Util.studsToMeters((boatPos - hrp.Position).Magnitude)
                 if distM >= CFG.FAR_BOAT_MIN_METERS and distM <= CFG.FAR_BOAT_MAX_METERS then
                     if not State.farBoatSince then State.farBoatSince = now
-                    elseif (now - State.farBoatSince) >= CFG.FAR_BOAT_HOLD_SEC and (now - State.lastFarBoatReset) >= 45 then
+                    elseif (now - State.farBoatSince) >= CFG.FAR_BOAT_HOLD_SEC and (now - State.lastFarBoatReset) >= 90 then
                         State.lastFarBoatReset, triggered = now, true
-                        doSafeReset("FAR_BOAT", string.format("Cách thuyền %dm", distM))
+                        doSafeReset("FAR_BOAT", string.format("Cách thuyền %dm (%.0fs)", distM, CFG.FAR_BOAT_HOLD_SEC))
                     end
                 else State.farBoatSince = nil end
             else State.farBoatSince = nil end
         else State.farBoatSince = nil end
 
-        if not triggered and Settings.lostBoatAutoReset and State.boatLostAt and (now - State.boatLostAt) >= CFG.LOST_BOAT_SEC and (now - State.lastBoatAutoReset) >= 45 then
+        if not triggered and Settings.lostBoatAutoReset and State.boatLostAt and (now - State.boatLostAt) >= CFG.LOST_BOAT_SEC and (now - State.lastBoatAutoReset) >= 90 then
             State.lastBoatAutoReset, triggered = now, true
-            doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
+            doSafeReset("LOST_BOAT_TIMEOUT", string.format("Mất thuyền hơn %.0f giây chưa reset", CFG.LOST_BOAT_SEC))
         end
 
         if not triggered and Settings.maxTikiAutoReset and not Util.hasActiveEventIsland(CFG.ISLAND_LOCK_RADIUS_M) then
             local tikiM = Util.getTikiDistanceMeters()
             if tikiM and tikiM >= CFG.MAX_TIKI_DIST_METERS then
                 if not State.maxTikiSince then State.maxTikiSince = now
-                elseif (now - State.maxTikiSince) >= CFG.MAX_TIKI_HOLD_SEC and (now - State.lastMaxTikiReset) >= 60 then
+                elseif (now - State.maxTikiSince) >= CFG.MAX_TIKI_HOLD_SEC and (now - State.lastMaxTikiReset) >= 120 then
                     State.lastMaxTikiReset, State.maxTikiSince = now, nil
-                    doSafeReset("MAX_TIKI", string.format("Cách Tiki %dm", tikiM))
+                    doSafeReset("MAX_TIKI", string.format("Cách Tiki %dm (%.0fs)", tikiM, CFG.MAX_TIKI_HOLD_SEC))
                 end
             else State.maxTikiSince = nil end
         else State.maxTikiSince = nil end
     end
 end)
 
--- Vòng lặp chống giật + 4 dấu hiệu chống kick sớm
+-- Vòng lặp chống giật + 4 dấu hiệu chống kick (đã nhân đôi giây)
 task.spawn(function()
     local AR = CFG.ANTI_RUBBER
     local spike = { vel = nil, voidY = nil, air = nil, ping = nil }
@@ -1881,50 +1881,66 @@ task.spawn(function()
             State.lastHrpRef = hrp; clearSpikes(); Util.resetRubberTimer(); table.clear(State.posHistory)
         end
 
-        -- 1. Vận tốc ảo quá cao (> 350 st/s trong 1.5s)
+        -- Đếm số sự kiện biển gần (dùng chung cho check trên không & Anti-Rubber)
+        local enemyCount = 0
+        for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
+            local folder = Svc.Workspace:FindFirstChild(folderName)
+            if folder then
+                for _, m in ipairs(folder:GetChildren()) do
+                    if m:IsA("Model") and classifyEnemy(folderName, m) then
+                        local pos = Util.getObjectPos(m)
+                        if pos and (pos - hrp.Position).Magnitude <= AR.enemySafeRadius then
+                            enemyCount = enemyCount + 1
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 1. Vận tốc ảo quá cao (> 600 st/s trong 8.0s, bỏ qua khi đang ngồi thuyền)
         local velMag = hrp.AssemblyLinearVelocity.Magnitude
-        if velMag > AR.maxVelSts then
+        if (not hum.SeatPart) and velMag > AR.maxVelSts then
             spike.vel = spike.vel or now
             if (now - spike.vel) >= AR.maxVelHold then
                 clearSpikes(); State.lastRubberReset = now
-                doSafeReset("ANTI_KICK", string.format("Vận tốc cao %.0f st/s", velMag))
+                doSafeReset("ANTI_KICK", string.format("Vận tốc cao %.0f st/s (%.0fs)", velMag, AR.maxVelHold))
                 continue
             end
         else spike.vel = nil end
 
-        -- 2. Rơi xuyên map / kẹt sâu dưới biển (Y < -120 trong 1.0s)
+        -- 2. Rơi xuyên map / kẹt sâu dưới biển (Y < -200 trong 9.0s)
         if hrp.Position.Y < AR.voidY then
             spike.voidY = spike.voidY or now
             if (now - spike.voidY) >= AR.voidHold then
                 clearSpikes(); State.lastRubberReset = now
-                doSafeReset("ANTI_KICK", string.format("Kẹt độ cao Y=%.0f", hrp.Position.Y))
+                doSafeReset("ANTI_KICK", string.format("Kẹt độ cao Y=%.0f (%.0fs)", hrp.Position.Y, AR.voidHold))
                 continue
             end
         else spike.voidY = nil end
 
-        -- 3. Treo trên không Freefall/PlatformStanding quá 14s (khi không ngồi thuyền)
+        -- 3. Treo trên không Freefall/PlatformStanding quá 360s (chỉ khi KHÔNG ngồi thuyền & KHÔNG có SB/TS gần)
         local hState = hum:GetState()
-        if (not hum.SeatPart) and (hState == Enum.HumanoidStateType.Freefall or hState == Enum.HumanoidStateType.PlatformStanding) then
+        if (not hum.SeatPart) and enemyCount == 0 and (hState == Enum.HumanoidStateType.Freefall or hState == Enum.HumanoidStateType.PlatformStanding) then
             spike.air = spike.air or now
             if (now - spike.air) >= AR.airHold then
                 clearSpikes(); State.lastRubberReset = now
-                doSafeReset("ANTI_KICK", "Kẹt trên không quá 14s")
+                doSafeReset("ANTI_KICK", string.format("Kẹt trên không quá %.0fs", AR.airHold))
                 continue
             end
         else spike.air = nil end
 
-        -- 4. Ping quá cao (> 900ms liên tục 5.0s)
+        -- 4. Ping quá cao (> 1300ms liên tục 24.0s)
         local pingMs = Util.getPingMs()
         if pingMs > AR.maxPingMs then
             spike.ping = spike.ping or now
             if (now - spike.ping) >= AR.pingHold then
                 clearSpikes(); State.lastRubberReset = now
-                doSafeReset("ANTI_KICK", string.format("Ping cao %dms", pingMs))
+                doSafeReset("ANTI_KICK", string.format("Ping cao %dms (%.0fs)", pingMs, AR.pingHold))
                 continue
             end
         else spike.ping = nil end
 
-        -- 5. Anti-Rubberband đa điểm (scoreThreshold = 5.5)
+        -- 5. Anti-Rubberband đa điểm (scoreThreshold = 8.5, windowSec = 16.0s)
         local hist = State.posHistory
         table.insert(hist, { t = now, p = hrp.Position })
         while #hist > 0 and (now - hist[1].t) > AR.windowSec do table.remove(hist, 1) end
@@ -1957,18 +1973,6 @@ task.spawn(function()
             end
             local netDist = (hist[#hist].p - hist[1].p).Magnitude
             local efficiency = totalPath > 0 and (netDist / totalPath) or 1
-            local enemyCount = 0
-            for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
-                local folder = Svc.Workspace:FindFirstChild(folderName)
-                if folder then
-                    for _, m in ipairs(folder:GetChildren()) do
-                        if m:IsA("Model") and classifyEnemy(folderName, m) then
-                            local pos = Util.getObjectPos(m)
-                            if pos and (pos - hrp.Position).Magnitude <= AR.enemySafeRadius then enemyCount = enemyCount + 1 end
-                        end
-                    end
-                end
-            end
             local threshold = Util.hasActiveEventIsland(CFG.ISLAND_LOCK_RADIUS_M) and AR.islandScoreThreshold or AR.scoreThreshold
             local isGlitch, tag = false, "giật đa điểm"
             if enemyCount >= 2 then
