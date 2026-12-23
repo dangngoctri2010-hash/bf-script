@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (Clean Scoped Edition - Safe Local Count)
--- Gồm: Short Phone Tag/Noti | Dungeon Floor Fix (Màn X/Y + Sibling + Attrs) | Max Tiki (90km/15s) | Island Safe Lock (2500m) | Disconnect Guard | Tuned Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k/6s) | Smooth Grab Fruit | ESP
+-- Usagi Hub - Blox Fruits Notifier (Upgraded UI & Anti-Kick Guard Edition)
+-- Safe Local Scope | Modern Card UI | Short Phone Tag/Noti | Dungeon Floor Fix (X/Y) | 4-Signal Anti-Kick Reset | Max Tiki 90km/15s | Island Lock 2500m | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -37,10 +37,10 @@ local CFG = {
         [73902483975735] = "Dungeon",
     },
     THEMES = {
-        { name = "Xanh đậm",  bg = Color3.fromRGB(14, 15, 22), btnOff = Color3.fromRGB(28, 30, 42), accent = Color3.fromRGB(55, 110, 225) },
-        { name = "Tím neon",  bg = Color3.fromRGB(20, 13, 30), btnOff = Color3.fromRGB(38, 26, 54), accent = Color3.fromRGB(145, 75, 235) },
-        { name = "Ngọc bích", bg = Color3.fromRGB(11, 22, 24), btnOff = Color3.fromRGB(22, 42, 46), accent = Color3.fromRGB(24, 175, 155) },
-        { name = "Đỏ rượu",   bg = Color3.fromRGB(26, 13, 17), btnOff = Color3.fromRGB(48, 24, 31), accent = Color3.fromRGB(215, 65, 85) },
+        { name = "Xanh đậm",  bg = Color3.fromRGB(13, 15, 23), card = Color3.fromRGB(22, 26, 38), stroke = Color3.fromRGB(45, 53, 76), accent = Color3.fromRGB(58, 120, 240) },
+        { name = "Tím neon",  bg = Color3.fromRGB(18, 12, 28), card = Color3.fromRGB(30, 21, 46), stroke = Color3.fromRGB(64, 44, 96), accent = Color3.fromRGB(152, 82, 245) },
+        { name = "Ngọc bích", bg = Color3.fromRGB(10, 20, 23), card = Color3.fromRGB(17, 34, 39), stroke = Color3.fromRGB(36, 72, 80), accent = Color3.fromRGB(26, 185, 162) },
+        { name = "Đỏ rượu",   bg = Color3.fromRGB(24, 12, 16), card = Color3.fromRGB(40, 20, 27), stroke = Color3.fromRGB(82, 42, 54), accent = Color3.fromRGB(225, 72, 92) },
     },
     SCALES = { 0.75, 0.85, 1.0, 1.15 },
     GRAB_SPEEDS = { 160, 220, 280 },
@@ -70,12 +70,19 @@ local CFG = {
         jumpSpeedMin = 150,
         lagDtThreshold = 0.45,
         enemySafeRadius = 260,
-        scoreThreshold = 8.0,
+        scoreThreshold = 5.5,
         islandScoreThreshold = 18.0,
         scoreGainJump = 1.2,
         scoreGainHold = 0.5,
         decayPerTick = 0.18,
         cooldownSec = 45,
+        maxVelSts = 350,
+        maxVelHold = 1.5,
+        voidY = -120,
+        voidHold = 1.0,
+        airHold = 14.0,
+        maxPingMs = 900,
+        pingHold = 5.0,
     },
 }
 
@@ -90,6 +97,7 @@ local Svc = {
     Run = game:GetService("RunService"),
     UIS = game:GetService("UserInputService"),
     VU = game:GetService("VirtualUser"),
+    Stats = game:GetService("Stats"),
 }
 local player = Svc.Players.LocalPlayer or Svc.Players.PlayerAdded:Wait()
 
@@ -104,7 +112,6 @@ if not req then
     return
 end
 
--- 0 = TAT, 1 = NOTI (khong tag), 2 = TAG (co tag role)
 local Mode = {
     Kill = 1,
     Island = 2,
@@ -168,9 +175,9 @@ end)
 
 local State = {
     active = true,
-    connections = {}, textConns = {}, entityConns = {}, valueConns = {},
+    connections = {}, textConns = {}, entityConns = {},
     watchedContainers = {}, watchedFolders = {},
-    guiRef = nil, statusLblRef = nil, applyVisualsRef = nil,
+    guiRef = nil, statusLblRef = nil, pingLblRef = nil, applyVisualsRef = nil,
 
     sbCount = 0, tsCount = 0,
     dungeonCount = (game.PlaceId == CFG.DUNGEON_PLACE_ID) and 1 or 0,
@@ -209,11 +216,7 @@ local State = {
     tikiCachedPos = nil, tikiLastScanAt = 0,
 }
 
-local Util = {}
-local Dungeon = {}
-local Fruit = {}
-local Boat = {}
-local Webhook = {}
+local Util, Dungeon, Fruit, Boat, Webhook = {}, {}, {}, {}, {}
 
 function Util.saveConfig()
     if not writefile then return end
@@ -224,9 +227,7 @@ end
 
 function Util.setupQueueOnTeleport()
     pcall(function()
-        local qot = (syn and syn.queue_on_teleport)
-            or queue_on_teleport
-            or (fluxus and fluxus.queue_on_teleport)
+        local qot = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
         if qot and not env.BF_Notifier_QOT_Queued then
             env.BF_Notifier_QOT_Queued = true
             local payload = string.format([[
@@ -296,6 +297,15 @@ function Util.zeroVelocity(hrp)
     end)
 end
 
+function Util.getPingMs()
+    local ping = 0
+    pcall(function()
+        local dp = Svc.Stats.Network.ServerStatsItem["Data Ping"]
+        if dp then ping = math.floor(tonumber(dp:GetValue()) or 0) end
+    end)
+    return ping
+end
+
 function Util.isBusyWithFruit()
     return State.isGrabbingFruit or (os.clock() - State.lastGrabbedAt) < 5
 end
@@ -308,8 +318,7 @@ function Util.cleanupGrabState()
     if State.grabSavedHum and State.grabSavedHum.Parent then
         pcall(function() State.grabSavedHum.PlatformStand = State.grabSavedPlatformStand end)
     end
-    State.grabSavedHum = nil
-    State.grabSavedPlatformStand = false
+    State.grabSavedHum, State.grabSavedPlatformStand = nil, false
     for part, orig in pairs(State.grabSavedCollide) do
         if part and part.Parent then pcall(function() part.CanCollide = orig end) end
     end
@@ -331,20 +340,15 @@ function Util.clearAllESP()
 end
 
 function Util.resetRubberTimer()
-    State.rubberScore = 0
-    State.rubberGlitchSince = nil
-    State.rubberLastRawEventAt = 0
+    State.rubberScore, State.rubberGlitchSince, State.rubberLastRawEventAt = 0, nil, 0
 end
 
 function Util.resetBoatTimers()
-    State.boatLostAt = nil
-    State.farBoatSince = nil
+    State.boatLostAt, State.farBoatSince = nil, nil
 end
 
 function Util.clearBoatTracking()
-    State.myBoat = nil
-    State.hadBoat = false
-    State.lastBoatPos = nil
+    State.myBoat, State.hadBoat, State.lastBoatPos = nil, false, nil
     Util.resetBoatTimers()
 end
 
@@ -362,10 +366,7 @@ function Util.stopScript()
     for m in pairs(State.entityConns) do Util.clearEntity(m) end
     table.clear(State.watchedContainers)
     table.clear(State.watchedFolders)
-    if State.guiRef then
-        pcall(function() State.guiRef:Destroy() end)
-        State.guiRef = nil
-    end
+    if State.guiRef then pcall(function() State.guiRef:Destroy() end); State.guiRef = nil end
     env.BF_Notifier_Cleanup = nil
 end
 env.BF_Notifier_Cleanup = Util.stopScript
@@ -423,9 +424,7 @@ function Util.hasActiveEventIsland(maxDistMeters)
         if st and (now - st.lastSeen) <= 6 then
             if not hrp or not st.obj or not st.obj.Parent then return true, key end
             local pos = Util.getObjectPos(st.obj)
-            if not pos or Util.studsToMeters((pos - hrp.Position).Magnitude) <= limit then
-                return true, key
-            end
+            if not pos or Util.studsToMeters((pos - hrp.Position).Magnitude) <= limit then return true, key end
         end
     end
     return false, nil
@@ -453,20 +452,14 @@ function Util.getTikiDistanceMeters()
         local locs = wo and wo:FindFirstChild("Locations")
         if locs then
             for _, v in ipairs(locs:GetChildren()) do
-                if string.lower(v.Name):find("tiki", 1, true) then
-                    foundPos = Util.getObjectPos(v)
-                    if foundPos then break end
-                end
+                if string.lower(v.Name):find("tiki", 1, true) then foundPos = Util.getObjectPos(v); if foundPos then break end end
             end
         end
         if not foundPos then
             local mapF = Svc.Workspace:FindFirstChild("Map")
             if mapF then
                 for _, v in ipairs(mapF:GetChildren()) do
-                    if string.lower(v.Name):find("tiki", 1, true) then
-                        foundPos = Util.getObjectPos(v)
-                        if foundPos then break end
-                    end
+                    if string.lower(v.Name):find("tiki", 1, true) then foundPos = Util.getObjectPos(v); if foundPos then break end end
                 end
             end
         end
@@ -519,14 +512,19 @@ function Util.getStatsText()
 end
 
 function Util.updateStatus()
+    if State.pingLblRef and State.pingLblRef.Parent then
+        local p = Util.getPingMs()
+        State.pingLblRef.Text = p > 0 and (tostring(p) .. "ms") or "--ms"
+        State.pingLblRef.TextColor3 = p > 500 and Color3.fromRGB(255, 95, 95) or (p > 220 and Color3.fromRGB(255, 195, 70) or Color3.fromRGB(115, 235, 160))
+    end
     if not (State.statusLblRef and State.statusLblRef.Parent) then return end
     local fTxt = "Màn " .. Util.getFloorDisplay()
     local eTxt = State.lastDungeonEnergyText ~= "" and (" • NL: " .. State.lastDungeonEnergyText) or ""
     if Util.isInDungeon() then
-        State.statusLblRef.Text = string.format("[Dungeon] #%d (%s)%s • f%s", State.dungeonCount, fTxt, eTxt, Util.formatNum(Util.getDataValue("Fragments")))
+        State.statusLblRef.Text = string.format("Dungeon #%d (%s)%s • f%s", State.dungeonCount, fTxt, eTxt, Util.formatNum(Util.getDataValue("Fragments")))
     else
         local _, _, moonShort = Util.getMoonState()
-        State.statusLblRef.Text = string.format("[%s] Đêm: %s • Tiki: %s • SB: %d • TS: %d • DG: %d", Util.getSeaLabel(), moonShort, Util.getTikiDistanceText(), State.sbCount, State.tsCount, State.dungeonCount)
+        State.statusLblRef.Text = string.format("%s • %s • Tiki %s • SB %d • TS %d", Util.getSeaLabel(), moonShort, Util.getTikiDistanceText(), State.sbCount, State.tsCount)
     end
 end
 
@@ -618,7 +616,6 @@ function Webhook.send(title, desc, color, modeVal, sync, forceScope, customTag)
     if not finalTitle:find("%[Dungeon%]") and not finalTitle:find("%[Sea") then
         finalTitle = "[" .. scope .. "] " .. finalTitle
     end
-
     local shouldTag = (modeVal == 2 and CFG.ROLE_ID ~= "")
     local shortNote = customTag or Webhook.buildShortReason(finalTitle, desc)
     local payload = {
@@ -636,7 +633,6 @@ function Webhook.send(title, desc, color, modeVal, sync, forceScope, customTag)
     elseif shortNote ~= "" then
         payload.content = shortNote
     end
-
     local function doPost()
         pcall(function()
             req({
@@ -650,7 +646,6 @@ function Webhook.send(title, desc, color, modeVal, sync, forceScope, customTag)
     if sync then doPost() else task.spawn(doPost) end
 end
 
--- Helper thuyền (ưu tiên thuyền gần nhất)
 function Boat.isOwnedByMe(boat)
     if not boat or not boat:IsA("Model") then return false end
     local owner = boat:FindFirstChild("Owner")
@@ -682,15 +677,11 @@ function Boat.findMine()
                     local p = Util.getObjectPos(b)
                     local d = p and (p - hrp.Position).Magnitude or math.huge
                     if d < bestDist then best, bestDist = b, d end
-                else
-                    return b
-                end
+                else return b end
             end
         end
         if best then return best end
-        if State.myBoat and State.myBoat.Parent == boats and Boat.isOwnedByMe(State.myBoat) then
-            return State.myBoat
-        end
+        if State.myBoat and State.myBoat.Parent == boats and Boat.isOwnedByMe(State.myBoat) then return State.myBoat end
     end
     return nil
 end
@@ -699,11 +690,10 @@ function Boat.hasAlive()
     local b = Boat.findMine()
     if not b or not b.Parent then return false end
     local bh = b:FindFirstChildOfClass("Humanoid")
-    if bh and bh.Health <= 0 then return false end
-    return true
+    return not (bh and bh.Health <= 0)
 end
 
--- ===== MODULE: DUNGEON TRACKER (GỌN TRONG BẢNG Dungeon) =====
+-- ===== MODULE: DUNGEON TRACKER =====
 do
     Dungeon.VI_UPPER_MAP = {
         { "Đ", "đ" },
@@ -745,8 +735,7 @@ do
             :gsub("màn chơi", "màn"):gsub("màn số", "màn"):gsub("tầng số", "tầng")
             :gsub("ải số", "ải"):gsub("vòng số", "vòng"):gsub("đợt số", "đợt"):gsub("phòng số", "phòng")
             :gsub("floor%s*no%.?", "floor"):gsub("stage%s*no%.?", "stage")
-            :gsub("wave%s*no%.?", "wave"):gsub("room%s*no%.?", "room")
-            :gsub("%s+", " ")
+            :gsub("wave%s*no%.?", "wave"):gsub("room%s*no%.?", "room"):gsub("%s+", " ")
     end
 
     function Dungeon.isVisible(obj)
@@ -793,25 +782,14 @@ do
         if maxNum and (maxNum < floorNum or maxNum > 200) then maxNum = nil end
         local now = os.clock()
         if floorNum == State.currentFloor then
-            if maxNum ~= nil and maxNum ~= State.currentMaxFloor then
-                State.currentMaxFloor = maxNum
-                Util.updateStatus()
-            end
+            if maxNum ~= nil and maxNum ~= State.currentMaxFloor then State.currentMaxFloor = maxNum; Util.updateStatus() end
             return
         end
-        if not State.inDungeonSession then
-            State.dungeonCount = State.dungeonCount + 1
-            State.inDungeonSession = true
-        elseif floorNum == 1 and State.currentFloor > 1 and (now - State.lastDungeonFloorAt) > 15 then
-            State.dungeonCount = State.dungeonCount + 1
-        elseif State.dungeonCount == 0 then
-            State.dungeonCount = 1
-        end
-        State.currentFloor = floorNum
-        State.currentMaxFloor = maxNum
-        State.lastDungeonFloorAt = now
-        Util.resetBoatTimers()
-        Util.updateStatus()
+        if not State.inDungeonSession then State.dungeonCount = State.dungeonCount + 1; State.inDungeonSession = true
+        elseif floorNum == 1 and State.currentFloor > 1 and (now - State.lastDungeonFloorAt) > 15 then State.dungeonCount = State.dungeonCount + 1
+        elseif State.dungeonCount == 0 then State.dungeonCount = 1 end
+        State.currentFloor, State.currentMaxFloor, State.lastDungeonFloorAt = floorNum, maxNum, now
+        Util.resetBoatTimers(); Util.updateStatus()
         Webhook.send(string.format("[Dungeon] 🏰 Dungeon #%d • Màn %s", State.dungeonCount, Util.getFloorDisplay()), Util.getStatsText(), 3447003, Mode.DungeonFloor, false, "Dungeon")
     end
 
@@ -840,8 +818,7 @@ do
                             local cur = tonumber(nStr)
                             local tail = afterKw:sub(numEnd)
                             local badSfx = false
-                            if tail:match("^%s*[%%$]") then
-                                badSfx = true
+                            if tail:match("^%s*[%%$]") then badSfx = true
                             else
                                 local after = tail:match("^%s*([^%s%d%p]+)")
                                 if after and Dungeon.BAD_SUFFIX[after] then badSfx = true end
@@ -882,9 +859,7 @@ do
                                 end)
                                 if okS and type(stxt) == "string" and #stxt <= 24 then
                                     local sc = Dungeon.normalizeForFloor(Dungeon.normalizeVi(stxt)):gsub("[%s:#%-%.|]+", "")
-                                    for _, kw in ipairs(Dungeon.FLOOR_KW) do
-                                        if sc == kw then return cur, maxN end
-                                    end
+                                    for _, kw in ipairs(Dungeon.FLOOR_KW) do if sc == kw then return cur, maxN end end
                                 end
                             end
                         end
@@ -896,8 +871,7 @@ do
     end
 
     function Dungeon.parseGuiObj(obj)
-        if not State.active or not obj or not obj.Parent then return end
-        if not Dungeon.isVisible(obj) then return end
+        if not State.active or not obj or not obj.Parent or not Dungeon.isVisible(obj) then return end
         local okTxt, raw = pcall(function()
             local ct = obj.ContentText
             return (ct and ct ~= "") and ct or obj.Text
@@ -921,19 +895,14 @@ do
         local hasDungeonWord = clean:find("dungeon", 1, true) ~= nil or clean:find("hầm ngục", 1, true) ~= nil or clean:find("raid", 1, true) ~= nil
         local hasEnergyWord = clean:find("energy", 1, true) ~= nil or clean:find("năng lượng", 1, true) ~= nil or clean:find("ticket", 1, true) ~= nil or clean:find("vé", 1, true) ~= nil
         local looksBlacklisted = false
-        for _, bad in ipairs(Dungeon.BLACKLIST) do
-            if clean:find(bad, 1, true) then looksBlacklisted = true break end
-        end
+        for _, bad in ipairs(Dungeon.BLACKLIST) do if clean:find(bad, 1, true) then looksBlacklisted = true break end end
 
         local matchedFloorNow = false
         local allowKwFloor = (Util.isInDungeon() or isDungeonCtx or isBannerCtx or hasDungeonWord or #clean <= 40) and (not looksBlacklisted or Util.isInDungeon() or isDungeonCtx or hasDungeonWord)
         local allowBareFloor = (Util.isInDungeon() or isDungeonCtx) and not isCombatBar and not hasEnergyWord and not looksBlacklisted
         if allowKwFloor or allowBareFloor then
             local fNum, fMax = Dungeon.extractFloor(obj, clean, allowKwFloor, allowBareFloor)
-            if fNum then
-                matchedFloorNow = true
-                Dungeon.updateFloor(fNum, fMax)
-            end
+            if fNum then matchedFloorNow = true; Dungeon.updateFloor(fNum, fMax) end
         end
 
         if isDungeonCtx or isBannerCtx or hasDungeonWord or Util.isInDungeon() then
@@ -960,14 +929,10 @@ do
                     if curN and maxN and maxN >= 1 and maxN <= 500 and (hasEnergyWord or isFiftyScale) then
                         local labelKey = obj:GetFullName()
                         local prev = State.lastDungeonEnergyPrev[labelKey]
-                        State.lastDungeonEnergyPrev[labelKey] = curN
-                        State.lastDungeonEnergyNum = curN
+                        State.lastDungeonEnergyPrev[labelKey], State.lastDungeonEnergyNum = curN, curN
                         State.lastDungeonEnergyText = string.format("%d/%d", curN, maxN)
                         local minNeed = isFiftyScale and CFG.DUNGEON_ENERGY_COST or 1
-                        if curN < minNeed and (prev == nil or prev >= minNeed) then
-                            Dungeon.notifyOutOfEnergy(raw, curN, maxN)
-                            return
-                        end
+                        if curN < minNeed and (prev == nil or prev >= minNeed) then Dungeon.notifyOutOfEnergy(raw, curN, maxN) return end
                     end
                 end
             end
@@ -997,9 +962,7 @@ do
                             if child:IsA("StringValue") then
                                 local fNum, fMax = Dungeon.extractFloor(nil, Dungeon.normalizeVi(child.Value), true, false)
                                 if fNum then Dungeon.updateFloor(fNum, fMax) end
-                            else
-                                Dungeon.updateFloor(math.floor(tonumber(child.Value) or 0), nil)
-                            end
+                            else Dungeon.updateFloor(math.floor(tonumber(child.Value) or 0), nil) end
                         end
                     end
                 end
@@ -1008,24 +971,16 @@ do
     end
 
     function Dungeon.scanNow(force)
-        if not State.active then return end
-        if not force and not Util.isInDungeon() then return end
+        if not State.active or (not force and not Util.isInDungeon()) then return end
         Dungeon.scanAttributes()
-        for obj in pairs(State.textConns) do
-            if obj and obj.Parent then pcall(Dungeon.parseGuiObj, obj) end
-        end
+        for obj in pairs(State.textConns) do if obj and obj.Parent then pcall(Dungeon.parseGuiObj, obj) end end
     end
 
     function Dungeon.watchText(obj)
-        if not State.active or not obj or State.textConns[obj] then return end
-        if not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
+        if not State.active or not obj or State.textConns[obj] or not (obj:IsA("TextLabel") or obj:IsA("TextButton")) then return end
         if State.guiRef and obj:IsDescendantOf(State.guiRef) then return end
         local okSkip, shouldSkip = pcall(function()
-            return obj:FindFirstAncestor("ExperienceChat") ~= nil
-                or obj:FindFirstAncestor("BubbleChat") ~= nil
-                or obj:FindFirstAncestor("UsagiHub_Gui") ~= nil
-                or obj:FindFirstAncestor("dnt86210_HubGui") ~= nil
-                or obj:FindFirstAncestor("PlayerList") ~= nil
+            return obj:FindFirstAncestor("ExperienceChat") ~= nil or obj:FindFirstAncestor("BubbleChat") ~= nil or obj:FindFirstAncestor("UsagiHub_Gui") ~= nil or obj:FindFirstAncestor("dnt86210_HubGui") ~= nil or obj:FindFirstAncestor("PlayerList") ~= nil
         end)
         if okSkip and shouldSkip then return end
         pcall(Dungeon.parseGuiObj, obj)
@@ -1036,7 +991,7 @@ do
     end
 end
 
--- ===== UI 4 TAB (GỌN TRONG do ... end) =====
+-- ===== MODERN CARD UI (488 x 350) =====
 do
     pcall(function()
         for _, container in ipairs({ (gethui and gethui()) or nil, Svc.CoreGui, player:FindFirstChild("PlayerGui") }) do
@@ -1052,13 +1007,11 @@ do
 
         local function makeRainbowSeq()
             return ColorSequence.new({
-                ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 65, 65)),
-                ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 165, 45)),
-                ColorSequenceKeypoint.new(0.33, Color3.fromRGB(255, 235, 60)),
-                ColorSequenceKeypoint.new(0.50, Color3.fromRGB(55, 235, 125)),
-                ColorSequenceKeypoint.new(0.67, Color3.fromRGB(55, 185, 255)),
-                ColorSequenceKeypoint.new(0.83, Color3.fromRGB(145, 85, 255)),
-                ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 70, 195)),
+                ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 75, 110)),
+                ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 185, 65)),
+                ColorSequenceKeypoint.new(0.50, Color3.fromRGB(60, 235, 165)),
+                ColorSequenceKeypoint.new(0.75, Color3.fromRGB(70, 175, 255)),
+                ColorSequenceKeypoint.new(1.00, Color3.fromRGB(165, 95, 255)),
             })
         end
 
@@ -1090,43 +1043,22 @@ do
 
         local parent = (gethui and gethui()) or Svc.CoreGui
         local gui = Instance.new("ScreenGui")
-        gui.Name = "UsagiHub_Gui"
-        gui.ResetOnSpawn = false
-        gui.IgnoreGuiInset = true
-        gui.DisplayOrder = 999
-        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-        if not pcall(function() gui.Parent = parent end) or not gui.Parent then
-            gui.Parent = player:WaitForChild("PlayerGui")
-        end
+        gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset, gui.DisplayOrder, gui.ZIndexBehavior = "UsagiHub_Gui", false, true, 999, Enum.ZIndexBehavior.Sibling
+        if not pcall(function() gui.Parent = parent end) or not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
         State.guiRef = gui
 
         local logoBtn = Instance.new("ImageButton")
-        logoBtn.Name = "ToggleLogo"
-        logoBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-        logoBtn.Size = UDim2.new(0, 44, 0, 44)
-        logoBtn.Position = UDim2.new(0.055, 0, 0.22, 0)
-        logoBtn.BackgroundColor3 = Color3.fromRGB(16, 17, 25)
-        logoBtn.BorderSizePixel = 0
-        logoBtn.AutoButtonColor = false
-        logoBtn.ZIndex = 10
-        logoBtn.Parent = gui
+        logoBtn.Name, logoBtn.AnchorPoint, logoBtn.Size, logoBtn.Position = "ToggleLogo", Vector2.new(0.5, 0.5), UDim2.new(0, 46, 0, 46), UDim2.new(0.055, 0, 0.22, 0)
+        logoBtn.BackgroundColor3, logoBtn.BorderSizePixel, logoBtn.AutoButtonColor, logoBtn.ZIndex, logoBtn.Parent = Color3.fromRGB(16, 18, 28), 0, false, 10, gui
         Instance.new("UICorner", logoBtn).CornerRadius = UDim.new(1, 0)
         local logoScale = Instance.new("UIScale", logoBtn)
-
         local logoStroke = Instance.new("UIStroke", logoBtn)
-        logoStroke.Thickness = 2.4
-        logoStroke.Color = Color3.new(1, 1, 1)
+        logoStroke.Thickness, logoStroke.Color = 2.4, Color3.new(1, 1, 1)
         local logoGrad = Instance.new("UIGradient", logoStroke)
         logoGrad.Color = makeRainbowSeq()
 
         local fallbackLbl = Instance.new("TextLabel", logoBtn)
-        fallbackLbl.Size = UDim2.new(1, 0, 1, 0)
-        fallbackLbl.BackgroundTransparency = 1
-        fallbackLbl.Text = "Usagi\nHub"
-        fallbackLbl.TextColor3 = Color3.new(1, 1, 1)
-        fallbackLbl.Font = Enum.Font.GothamBold
-        fallbackLbl.TextSize = 9
-        fallbackLbl.ZIndex = 11
+        fallbackLbl.Size, fallbackLbl.BackgroundTransparency, fallbackLbl.Text, fallbackLbl.TextColor3, fallbackLbl.Font, fallbackLbl.TextSize, fallbackLbl.ZIndex = UDim2.new(1, 0, 1, 0), 1, "Usagi\nHub", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9, 11
 
         task.spawn(function()
             local loaded = false
@@ -1148,130 +1080,95 @@ do
         end)
 
         local menu = Instance.new("Frame")
-        menu.Name = "MainMenu"
-        menu.AnchorPoint = Vector2.new(0.5, 0.5)
-        menu.Size = UDim2.new(0, 468, 0, 326)
-        menu.Position = UDim2.new(0.5, 0, 0.5, 0)
-        menu.BackgroundColor3 = Color3.fromRGB(14, 15, 22)
-        menu.BorderSizePixel = 0
-        menu.Visible = false
-        menu.ClipsDescendants = true
-        menu.ZIndex = 2
-        menu.Parent = gui
-        Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 12)
+        menu.Name, menu.AnchorPoint, menu.Size, menu.Position = "MainMenu", Vector2.new(0.5, 0.5), UDim2.new(0, 488, 0, 350), UDim2.new(0.5, 0, 0.5, 0)
+        menu.BackgroundColor3, menu.BorderSizePixel, menu.Visible, menu.ClipsDescendants, menu.ZIndex, menu.Parent = CFG.THEMES[1].bg, 0, false, true, 2, gui
+        Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 14)
         local menuScale = Instance.new("UIScale", menu)
-
         local menuStroke = Instance.new("UIStroke", menu)
-        menuStroke.Thickness = 2
-        menuStroke.Color = Color3.new(1, 1, 1)
+        menuStroke.Thickness, menuStroke.Color = 2, Color3.new(1, 1, 1)
         local menuGrad = Instance.new("UIGradient", menuStroke)
         menuGrad.Color = makeRainbowSeq()
 
         local rot = 0
         Util.trackConn(Svc.Run.RenderStepped:Connect(function(dt)
             if not State.active then return end
-            rot = (rot + dt * 130) % 360
+            rot = (rot + dt * 110) % 360
             logoGrad.Rotation = rot
             if menu.Visible then menuGrad.Rotation = rot end
         end))
 
         local topBar = Instance.new("Frame", menu)
-        topBar.Size = UDim2.new(1, -16, 0, 32)
-        topBar.Position = UDim2.new(0, 8, 0, 8)
-        topBar.BackgroundTransparency = 1
+        topBar.Size, topBar.Position, topBar.BackgroundTransparency = UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 10), 1
         attachDraggable(topBar)
         attachDraggable(logoBtn, function() menu.Visible = not menu.Visible end)
 
+        local liveDot = Instance.new("Frame", topBar)
+        liveDot.Size, liveDot.Position, liveDot.BackgroundColor3, liveDot.BorderSizePixel = UDim2.new(0, 8, 0, 8), UDim2.new(0, 0, 0.5, -4), Color3.fromRGB(65, 235, 145), 0
+        Instance.new("UICorner", liveDot).CornerRadius = UDim.new(1, 0)
+
         local title = Instance.new("TextLabel", topBar)
-        title.Size = UDim2.new(0, 82, 1, 0)
-        title.BackgroundTransparency = 1
-        title.Text = CFG.HUB_NAME
-        title.TextColor3 = Color3.new(1, 1, 1)
-        title.Font = Enum.Font.GothamBlack
-        title.TextSize = 13
-        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Size, title.Position, title.BackgroundTransparency, title.Text, title.TextColor3, title.Font, title.TextSize, title.TextXAlignment = UDim2.new(0, 82, 1, 0), UDim2.new(0, 14, 0, 0), 1, CFG.HUB_NAME, Color3.new(1, 1, 1), Enum.Font.GothamBlack, 14, Enum.TextXAlignment.Left
 
         local tabBar = Instance.new("Frame", topBar)
-        tabBar.Size = UDim2.new(0, 326, 0, 26)
-        tabBar.Position = UDim2.new(0, 86, 0.5, -13)
-        tabBar.BackgroundTransparency = 1
+        tabBar.Size, tabBar.Position, tabBar.BackgroundColor3, tabBar.BorderSizePixel = UDim2.new(0, 326, 0, 28), UDim2.new(0, 96, 0.5, -14), Color3.fromRGB(18, 21, 32), 0
+        Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
+        local tabBarStroke = Instance.new("UIStroke", tabBar)
+        tabBarStroke.Thickness, tabBarStroke.Color = 1, CFG.THEMES[1].stroke
 
         local closeBtn = Instance.new("TextButton", topBar)
-        closeBtn.AnchorPoint = Vector2.new(1, 0.5)
-        closeBtn.Size = UDim2.new(0, 28, 0, 28)
-        closeBtn.Position = UDim2.new(1, 0, 0.5, 0)
-        closeBtn.BackgroundColor3 = Color3.fromRGB(42, 46, 62)
-        closeBtn.Text = "×"
-        closeBtn.TextColor3 = Color3.new(1, 1, 1)
-        closeBtn.Font = Enum.Font.GothamBold
-        closeBtn.TextSize = 16
-        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(1, 0)
+        closeBtn.AnchorPoint, closeBtn.Size, closeBtn.Position, closeBtn.BackgroundColor3, closeBtn.Text, closeBtn.TextColor3, closeBtn.Font, closeBtn.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 28, 0, 28), UDim2.new(1, 0, 0.5, 0), Color3.fromRGB(38, 43, 60), "×", Color3.fromRGB(220, 225, 240), Enum.Font.GothamBold, 16
+        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+        local dividerTop = Instance.new("Frame", menu)
+        dividerTop.Size, dividerTop.Position, dividerTop.BackgroundColor3, dividerTop.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 0, 52), CFG.THEMES[1].stroke, 0
 
         local hint = Instance.new("TextLabel", menu)
-        hint.Size = UDim2.new(1, -20, 0, 14)
-        hint.Position = UDim2.new(0, 10, 0, 42)
-        hint.BackgroundTransparency = 1
-        hint.Text = "Nhấn nút để đổi chế độ: OFF  →  NOTI (không tag)  →  TAG Role"
-        hint.TextColor3 = Color3.fromRGB(150, 160, 190)
-        hint.Font = Enum.Font.Gotham
-        hint.TextSize = 9
-        hint.TextXAlignment = Enum.TextXAlignment.Left
+        hint.Size, hint.Position, hint.BackgroundTransparency, hint.Text, hint.TextColor3, hint.Font, hint.TextSize, hint.TextXAlignment = UDim2.new(1, -24, 0, 14), UDim2.new(0, 12, 0, 58), 1, "Chế độ: OFF  →  NOTI (gọn, không tag)  →  TAG Role (@ping)", Color3.fromRGB(145, 158, 192), Enum.Font.Gotham, 9, Enum.TextXAlignment.Left
 
-        local pages, tabBtns, triUpdaters, actionBtns, accentBadges = {}, {}, {}, {}, {}
+        local pages, tabBtns, triUpdaters, cardFrames, cardStrokes, accentBadges = {}, {}, {}, {}, {}, {}
         local function createPage(name)
             local p = Instance.new("ScrollingFrame", menu)
-            p.Name = name
-            p.Size = UDim2.new(1, -16, 1, -112)
-            p.Position = UDim2.new(0, 8, 0, 62)
-            p.BackgroundTransparency = 1
-            p.BorderSizePixel = 0
-            p.ScrollBarThickness = 3
-            p.CanvasSize = UDim2.new(0, 0, 0, 0)
-            p.AutomaticCanvasSize = Enum.AutomaticSize.Y
-            p.Visible = false
+            p.Name, p.Size, p.Position, p.BackgroundTransparency, p.BorderSizePixel, p.ScrollBarThickness, p.CanvasSize, p.AutomaticCanvasSize, p.Visible = name, UDim2.new(1, -24, 1, -128), UDim2.new(0, 12, 0, 78), 1, 0, 3, UDim2.new(0, 0, 0, 0), Enum.AutomaticSize.Y, false
             Instance.new("UIPadding", p).PaddingRight = UDim.new(0, 6)
             local grid = Instance.new("UIGridLayout", p)
-            grid.CellSize = UDim2.new(0.49, -3, 0, 42)
-            grid.CellPadding = UDim2.new(0, 8, 0, 7)
-            grid.SortOrder = Enum.SortOrder.LayoutOrder
+            grid.CellSize, grid.CellPadding, grid.SortOrder = UDim2.new(0.492, -3, 0, 44), UDim2.new(0, 8, 0, 8), Enum.SortOrder.LayoutOrder
             pages[name] = p
             return p
         end
 
-        local pageSea = createPage("Sea")
-        local pageDungeon = createPage("Dungeon")
-        local pageFruit = createPage("Fruit")
-        local pageSetting = createPage("Setting")
+        local pageSea, pageDungeon, pageFruit, pageSetting = createPage("Sea"), createPage("Dungeon"), createPage("Fruit"), createPage("Setting")
 
-        local function applyModeStyle(btn, badge, dot, m)
+        local function applyModeStyle(btn, st, badge, dot, m)
             local th = CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]
             if m == 0 then
-                btn.BackgroundColor3, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = th.btnOff, Color3.fromRGB(68, 72, 90), "OFF", Color3.fromRGB(100, 106, 125)
+                btn.BackgroundColor3, st.Color, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = th.card, th.stroke, Color3.fromRGB(62, 68, 86), "OFF", Color3.fromRGB(98, 106, 128)
             elseif m == 1 then
-                btn.BackgroundColor3, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = Color3.fromRGB(22, 44, 70), Color3.fromRGB(48, 130, 235), "NOTI", Color3.fromRGB(65, 165, 255)
+                btn.BackgroundColor3, st.Color, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = Color3.fromRGB(20, 40, 68), Color3.fromRGB(48, 118, 210), Color3.fromRGB(46, 128, 238), "NOTI", Color3.fromRGB(78, 178, 255)
             else
-                btn.BackgroundColor3, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = Color3.fromRGB(58, 38, 22), Color3.fromRGB(240, 145, 38), "TAG", Color3.fromRGB(255, 175, 60)
+                btn.BackgroundColor3, st.Color, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = Color3.fromRGB(54, 34, 20), Color3.fromRGB(215, 130, 38), Color3.fromRGB(240, 145, 38), "TAG", Color3.fromRGB(255, 185, 65)
             end
         end
 
         local function makeTriBtn(parentFrame, labelText, key, order)
             local btn = Instance.new("TextButton", parentFrame)
             btn.LayoutOrder, btn.AutoButtonColor, btn.Text = order, false, ""
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+            local st = Instance.new("UIStroke", btn)
+            st.Thickness = 1
             local dot = Instance.new("Frame", btn)
-            dot.Size, dot.Position, dot.BorderSizePixel = UDim2.new(0, 6, 0, 6), UDim2.new(0, 9, 0.5, -3), 0
+            dot.Size, dot.Position, dot.BorderSizePixel = UDim2.new(0, 7, 0, 7), UDim2.new(0, 10, 0.5, -3), 0
             Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
             local lbl = Instance.new("TextLabel", btn)
-            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -72, 1, 0), UDim2.new(0, 20, 0, 0), 1
-            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(240, 243, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -76, 1, 0), UDim2.new(0, 23, 0, 0), 1
+            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(242, 245, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
             local badge = Instance.new("TextLabel", btn)
-            badge.Size, badge.Position, badge.TextColor3, badge.Font, badge.TextSize = UDim2.new(0, 44, 0, 22), UDim2.new(1, -50, 0.5, -11), Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
+            badge.Size, badge.Position, badge.TextColor3, badge.Font, badge.TextSize = UDim2.new(0, 44, 0, 22), UDim2.new(1, -52, 0.5, -11), Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
             Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
-            applyModeStyle(btn, badge, dot, Mode[key])
-            table.insert(triUpdaters, function() applyModeStyle(btn, badge, dot, Mode[key]) end)
+            applyModeStyle(btn, st, badge, dot, Mode[key])
+            table.insert(triUpdaters, function() applyModeStyle(btn, st, badge, dot, Mode[key]) end)
             btn.MouseButton1Click:Connect(function()
                 Mode[key] = (Mode[key] + 1) % 3
-                applyModeStyle(btn, badge, dot, Mode[key])
+                applyModeStyle(btn, st, badge, dot, Mode[key])
                 Util.saveConfig()
             end)
         end
@@ -1279,14 +1176,16 @@ do
         local function makeActionBtn(parentFrame, labelText, initVal, order, onClick)
             local th = CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]
             local btn = Instance.new("TextButton", parentFrame)
-            btn.LayoutOrder, btn.BackgroundColor3, btn.AutoButtonColor, btn.Text = order, th.btnOff, false, ""
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
-            table.insert(actionBtns, btn)
+            btn.LayoutOrder, btn.BackgroundColor3, btn.AutoButtonColor, btn.Text = order, th.card, false, ""
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+            local st = Instance.new("UIStroke", btn)
+            st.Thickness, st.Color = 1, th.stroke
+            table.insert(cardFrames, btn); table.insert(cardStrokes, st)
             local lbl = Instance.new("TextLabel", btn)
-            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -88, 1, 0), UDim2.new(0, 10, 0, 0), 1
-            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(240, 243, 255), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -90, 1, 0), UDim2.new(0, 11, 0, 0), 1
+            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(242, 245, 255), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
             local valLbl = Instance.new("TextLabel", btn)
-            valLbl.Size, valLbl.Position, valLbl.BackgroundColor3, valLbl.Text, valLbl.TextColor3, valLbl.Font, valLbl.TextSize = UDim2.new(0, 72, 0, 22), UDim2.new(1, -78, 0.5, -11), th.accent, initVal, Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9
+            valLbl.Size, valLbl.Position, valLbl.BackgroundColor3, valLbl.Text, valLbl.TextColor3, valLbl.Font, valLbl.TextSize = UDim2.new(0, 72, 0, 22), UDim2.new(1, -80, 0.5, -11), th.accent, initVal, Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9
             Instance.new("UICorner", valLbl).CornerRadius = UDim.new(0, 6)
             btn.MouseButton1Click:Connect(function() onClick(btn, valLbl) end)
             return valLbl
@@ -1306,19 +1205,16 @@ do
 
         local toggleBadges = {}
         local function makeToggle(p, text, settingKey, order, onToggle)
-            local lbl = makeActionBtn(p, text, Settings[settingKey] and "BẬT" or "TẮT", order, function(_, v)
+            toggleBadges[settingKey] = makeActionBtn(p, text, Settings[settingKey] and "BẬT" or "TẮT", order, function(_, v)
                 Settings[settingKey] = not Settings[settingKey]
                 v.Text = Settings[settingKey] and "BẬT" or "TẮT"
-                v.BackgroundColor3 = Settings[settingKey] and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+                v.BackgroundColor3 = Settings[settingKey] and Color3.fromRGB(40, 175, 102) or Color3.fromRGB(132, 52, 62)
                 if onToggle then onToggle(Settings[settingKey]) end
                 Util.saveConfig()
             end)
-            toggleBadges[settingKey] = lbl
         end
 
-        makeToggle(pageFruit, "Tự nhặt trái spawn", "autoGrabFruit", 3, function(on)
-            if not on then Util.cleanupGrabState(); State.isGrabbingFruit = false end
-        end)
+        makeToggle(pageFruit, "Tự nhặt trái spawn", "autoGrabFruit", 3, function(on) if not on then Util.cleanupGrabState(); State.isGrabbingFruit = false end end)
         table.insert(accentBadges, makeActionBtn(pageFruit, "Tốc độ bay nhặt", tostring(CFG.GRAB_SPEEDS[Settings.grabSpeedIdx] or 220) .. " st/s", 4, function(_, v)
             Settings.grabSpeedIdx = (Settings.grabSpeedIdx % #CFG.GRAB_SPEEDS) + 1
             v.Text = tostring(CFG.GRAB_SPEEDS[Settings.grabSpeedIdx]) .. " st/s"
@@ -1343,16 +1239,11 @@ do
             if (now - State.lastCopyClick) < 2 then return end
             State.lastCopyClick = now
             local ok = Util.copyToClipboard(CFG.PRIVATE_SERVER_LINK)
-            v.Text = ok and "ĐÃ COPY" or "LỖI CLIP"
-            v.BackgroundColor3 = ok and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(185, 65, 55)
+            v.Text, v.BackgroundColor3 = ok and "ĐÃ COPY" or "LỖI CLIP", ok and Color3.fromRGB(40, 175, 102) or Color3.fromRGB(185, 65, 55)
             Webhook.send("🔗 Link Private Server", "Link SVV: " .. CFG.PRIVATE_SERVER_LINK .. "\n" .. Util.getStatsText(), 3447003, 1, false, nil, "Link Private Server")
-            task.delay(1.8, function()
-                if State.active and v.Parent then
-                    v.Text, v.BackgroundColor3 = "COPY", (CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]).accent
-                end
-            end)
+            task.delay(1.8, function() if State.active and v.Parent then v.Text, v.BackgroundColor3 = "COPY", (CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]).accent end end)
         end))
-        makeToggle(pageSetting, "Chống giật (Auto Reset)", "antiRubberReset", 5, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
+        makeToggle(pageSetting, "Chống giật & Anti-Kick", "antiRubberReset", 5, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
         makeToggle(pageSetting, "Mất thuyền 1p tự Reset", "lostBoatAutoReset", 6, function(on) if not on then State.boatLostAt = nil end end)
         makeToggle(pageSetting, "Xa thuyền 3k-5k Reset", "farBoatAutoReset", 7, function(on) if not on then State.farBoatSince = nil end end)
         makeToggle(pageSetting, "Quá 90km tự Reset", "maxTikiAutoReset", 8, function() State.maxTikiSince = nil end)
@@ -1361,33 +1252,45 @@ do
         makeToggle(pageSetting, "ESP Đảo sự kiện biển", "espIsland", 11)
         makeToggle(pageSetting, "ESP Trái ác quỷ", "espFruit", 12)
 
+        local dividerBot = Instance.new("Frame", menu)
+        dividerBot.Size, dividerBot.Position, dividerBot.BackgroundColor3, dividerBot.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 1, -46), CFG.THEMES[1].stroke, 0
+
         local footer = Instance.new("Frame", menu)
-        footer.Size, footer.Position, footer.BackgroundTransparency = UDim2.new(1, -16, 0, 32), UDim2.new(0, 8, 1, -40), 1
+        footer.Size, footer.Position, footer.BackgroundTransparency = UDim2.new(1, -24, 0, 32), UDim2.new(0, 12, 1, -40), 1
 
         local statusLbl = Instance.new("TextLabel", footer)
-        statusLbl.Size, statusLbl.BackgroundTransparency, statusLbl.TextColor3, statusLbl.Font, statusLbl.TextSize, statusLbl.TextXAlignment, statusLbl.TextTruncate = UDim2.new(0.65, -4, 1, 0), 1, Color3.fromRGB(115, 235, 160), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+        statusLbl.Size, statusLbl.BackgroundTransparency, statusLbl.TextColor3, statusLbl.Font, statusLbl.TextSize, statusLbl.TextXAlignment, statusLbl.TextTruncate = UDim2.new(0.56, -4, 1, 0), 1, Color3.fromRGB(205, 218, 240), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
         State.statusLblRef = statusLbl
-        Util.updateStatus()
+
+        local pingBadge = Instance.new("TextLabel", footer)
+        pingBadge.Size, pingBadge.Position, pingBadge.BackgroundColor3, pingBadge.TextColor3, pingBadge.Font, pingBadge.TextSize, pingBadge.Text = UDim2.new(0.12, -4, 0, 24), UDim2.new(0.56, 0, 0.5, -12), Color3.fromRGB(22, 26, 38), Color3.fromRGB(115, 235, 160), Enum.Font.GothamBlack, 9, "--ms"
+        Instance.new("UICorner", pingBadge).CornerRadius = UDim.new(0, 6)
+        State.pingLblRef = pingBadge
 
         local checkBtn = Instance.new("TextButton", footer)
-        checkBtn.Size, checkBtn.Position, checkBtn.Text, checkBtn.TextColor3, checkBtn.Font, checkBtn.TextSize = UDim2.new(0.19, -4, 1, 0), UDim2.new(0.66, 0, 0, 0), "CHECK", Color3.new(1, 1, 1), Enum.Font.GothamBold, 10
-        Instance.new("UICorner", checkBtn).CornerRadius = UDim.new(0, 8)
+        checkBtn.Size, checkBtn.Position, checkBtn.Text, checkBtn.TextColor3, checkBtn.Font, checkBtn.TextSize = UDim2.new(0.17, -4, 0, 26), UDim2.new(0.69, 0, 0.5, -13), "CHECK", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
+        Instance.new("UICorner", checkBtn).CornerRadius = UDim.new(0, 7)
         table.insert(accentBadges, checkBtn)
 
         local stopBtn = Instance.new("TextButton", footer)
-        stopBtn.Size, stopBtn.Position, stopBtn.BackgroundColor3, stopBtn.Text, stopBtn.TextColor3, stopBtn.Font, stopBtn.TextSize = UDim2.new(0.14, 0, 1, 0), UDim2.new(0.86, 0, 0, 0), Color3.fromRGB(200, 52, 58), "TẮT", Color3.new(1, 1, 1), Enum.Font.GothamBold, 10
-        Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 8)
+        stopBtn.Size, stopBtn.Position, stopBtn.BackgroundColor3, stopBtn.Text, stopBtn.TextColor3, stopBtn.Font, stopBtn.TextSize = UDim2.new(0.13, 0, 0, 26), UDim2.new(0.87, 0, 0.5, -13), Color3.fromRGB(205, 55, 65), "TẮT", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
+        Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 7)
 
         local activeTabName = "Sea"
         local function applyVisuals()
             local th = CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]
             local sc = CFG.SCALES[Settings.scaleIdx] or 1
-            local onC, offC = Color3.fromRGB(46, 165, 95), Color3.fromRGB(130, 52, 60)
+            local onC, offC = Color3.fromRGB(40, 175, 102), Color3.fromRGB(132, 52, 62)
             menu.BackgroundColor3, menuScale.Scale, logoScale.Scale = th.bg, sc, sc
+            dividerTop.BackgroundColor3, dividerBot.BackgroundColor3, tabBarStroke.Color, pingBadge.BackgroundColor3 = th.stroke, th.stroke, th.stroke, th.card
             for key, lbl in pairs(toggleBadges) do lbl.BackgroundColor3 = Settings[key] and onC or offC end
-            for _, b in ipairs(actionBtns) do b.BackgroundColor3 = th.btnOff end
+            for _, b in ipairs(cardFrames) do b.BackgroundColor3 = th.card end
+            for _, s in ipairs(cardStrokes) do s.Color = th.stroke end
             for _, badge in ipairs(accentBadges) do badge.BackgroundColor3 = th.accent end
-            for k, b in pairs(tabBtns) do b.BackgroundColor3 = (k == activeTabName) and th.accent or th.btnOff end
+            for k, b in pairs(tabBtns) do
+                b.BackgroundColor3 = (k == activeTabName) and th.accent or Color3.fromRGB(22, 26, 38)
+                b.BackgroundTransparency = (k == activeTabName) and 0 or 1
+            end
             for _, fn in ipairs(triUpdaters) do fn() end
         end
         State.applyVisualsRef = applyVisuals
@@ -1398,14 +1301,15 @@ do
             applyVisuals()
         end
 
-        for _, t in ipairs({ { "Sea", "Sea Event", 0 }, { "Dungeon", "Dungeon", 83 }, { "Fruit", "Fruit", 166 }, { "Setting", "Setting", 249 } }) do
+        for _, t in ipairs({ { "Sea", "Sea Event", 2 }, { "Dungeon", "Dungeon", 83 }, { "Fruit", "Fruit", 164 }, { "Setting", "Setting", 245 } }) do
             local b = Instance.new("TextButton", tabBar)
-            b.Size, b.Position, b.Text, b.TextColor3, b.Font, b.TextSize = UDim2.new(0, 77, 1, 0), UDim2.new(0, t[3], 0, 0), t[2], Color3.new(1, 1, 1), Enum.Font.GothamBold, 10
-            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+            b.Size, b.Position, b.Text, b.TextColor3, b.Font, b.TextSize = UDim2.new(0, 79, 1, -4), UDim2.new(0, t[3], 0, 2), t[2], Color3.new(1, 1, 1), Enum.Font.GothamBold, 10
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
             tabBtns[t[1]] = b
             b.MouseButton1Click:Connect(function() selectTab(t[1]) end)
         end
         selectTab("Sea")
+        Util.updateStatus()
 
         closeBtn.MouseButton1Click:Connect(function() menu.Visible = false end)
         checkBtn.MouseButton1Click:Connect(function()
@@ -1433,11 +1337,11 @@ task.spawn(function()
     Util.updateStatus()
     local startMsg = Util.isInDungeon()
         and "Đã bật chế độ theo dõi Dungeon (bắt màn X/Y, báo reset & hết NL)."
-        or "Đã bật chế độ treo SB/TS (giới hạn 90km, khóa đảo 2500m, vá anti-kick & disconnect)."
+        or "Đã bật chế độ treo SB/TS (4 dấu hiệu chống kick, giới hạn 90km, khóa đảo 2500m)."
     Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false, nil, Util.isInDungeon() and "Chạy trong Dungeon" or "Script đã chạy")
 end)
 
--- Đêm & Trăng
+-- Đêm & Trăng + Cập nhật Ping/Status
 task.spawn(function()
     task.wait(1.5)
     while State.active do
@@ -1458,8 +1362,7 @@ task.spawn(function()
                 end
             end
         elseif State.isCurrentlyNight then
-            State.isCurrentlyNight = false
-            State.lastMoonAlertPhase = nil
+            State.isCurrentlyNight, State.lastMoonAlertPhase = false, nil
         end
         Util.updateStatus()
         task.wait(2)
@@ -1576,9 +1479,7 @@ task.spawn(function()
         if locs then for _, v in ipairs(locs:GetChildren()) do checkIslandObj(v) end end
         local mapF = Svc.Workspace:FindFirstChild("Map")
         if mapF then for _, v in ipairs(mapF:GetChildren()) do checkIslandObj(v) end end
-        for key, st in pairs(State.activeIslands) do
-            if (now - st.lastSeen) > 6 then State.activeIslands[key] = nil end
-        end
+        for key, st in pairs(State.activeIslands) do if (now - st.lastSeen) > 6 then State.activeIslands[key] = nil end end
     end
 end)
 
@@ -1598,8 +1499,7 @@ do
         return obj:FindFirstChildWhichIsA("BasePart", true)
     end
     function Fruit.isSpawned(obj)
-        if not obj or obj.Parent ~= Svc.Workspace then return false end
-        if not (obj:IsA("Tool") or obj:IsA("Model")) or obj:FindFirstChildOfClass("Humanoid") then return false end
+        if not obj or obj.Parent ~= Svc.Workspace or not (obj:IsA("Tool") or obj:IsA("Model")) or obj:FindFirstChildOfClass("Humanoid") then return false end
         if obj:IsA("Tool") then return Fruit.isFruitName(obj.Name) or obj:FindFirstChild("EatRemote") ~= nil end
         if obj:FindFirstChild("EatRemote") ~= nil then return true end
         if Fruit.isFruitName(obj.Name) and obj:FindFirstChild("Handle") ~= nil then
@@ -1654,21 +1554,16 @@ do
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not handle or not hrp or not hum or hum.Health <= 0 then return end
-
         State.isGrabbingFruit = true
         Util.resetRubberTimer(); Util.resetBoatTimers(); State.maxTikiSince = nil; table.clear(State.posHistory)
         State.grabCooldown[obj] = os.clock()
         local rawName, beforeFruits = obj.Name, Fruit.snapshotHeld()
-
         local ok = pcall(function()
             if hum.Sit then hum.Sit = false; task.wait(0.15) end
             State.grabSavedHum, State.grabSavedPlatformStand = hum, hum.PlatformStand
-            hum.PlatformStand = true
-            Util.zeroVelocity(hrp)
+            hum.PlatformStand = true; Util.zeroVelocity(hrp)
             table.clear(State.grabSavedCollide)
-            for _, p in ipairs(char:GetDescendants()) do
-                if p:IsA("BasePart") and p.CanCollide then State.grabSavedCollide[p] = true; p.CanCollide = false end
-            end
+            for _, p in ipairs(char:GetDescendants()) do if p:IsA("BasePart") and p.CanCollide then State.grabSavedCollide[p] = true; p.CanCollide = false end end
             local speed, startClock, arrived = CFG.GRAB_SPEEDS[Settings.grabSpeedIdx] or 220, os.clock(), false
             while State.active and Settings.autoGrabFruit do
                 if obj.Parent ~= Svc.Workspace or not handle.Parent or not char.Parent or not hrp.Parent or hum.Health <= 0 or (os.clock() - startClock) > 45 then break end
@@ -1691,9 +1586,7 @@ do
                 task.wait(0.4)
             end
         end)
-
-        Util.cleanupGrabState()
-        State.lastGrabbedAt = os.clock()
+        Util.cleanupGrabState(); State.lastGrabbedAt = os.clock()
         local newFruitName = Fruit.findNewName(beforeFruits)
         local modeUse = math.max(Mode.FruitSpawn, Mode.FruitHeld)
         if ok and newFruitName then
@@ -1702,12 +1595,8 @@ do
         elseif obj.Parent ~= Svc.Workspace and Settings.autoGrabFruit and State.active then
             task.wait(0.3)
             local lateName = Fruit.findNewName(beforeFruits)
-            if lateName then
-                State.notifiedHeldFruits[lateName] = true
-                Webhook.send("✅ Đã nhặt trái spawn: **" .. lateName .. "**", Util.getStatsText(), 5763719, modeUse)
-            else
-                Webhook.send("⚠️ Không kịp nhặt trái: **" .. rawName .. "**", "Trái đã biến mất hoặc người khác nhặt trước.\n" .. Util.getStatsText(), 15105570, Mode.FruitSpawn)
-            end
+            if lateName then State.notifiedHeldFruits[lateName] = true; Webhook.send("✅ Đã nhặt trái spawn: **" .. lateName .. "**", Util.getStatsText(), 5763719, modeUse)
+            else Webhook.send("⚠️ Không kịp nhặt trái: **" .. rawName .. "**", "Trái đã biến mất hoặc người khác nhặt trước.\n" .. Util.getStatsText(), 15105570, Mode.FruitSpawn) end
             State.grabCooldown[obj] = nil
         end
         Util.resetRubberTimer(); Util.resetBoatTimers(); State.maxTikiSince = nil; table.clear(State.posHistory)
@@ -1833,12 +1722,10 @@ task.spawn(function()
                     if chosenInfo then
                         chosenInfo.counted, State.lastKillReport = true, now
                         if chosenInfo.kind == "TS" then
-                            State.tsCount = State.tsCount + 1
-                            Util.updateStatus()
+                            State.tsCount = State.tsCount + 1; Util.updateStatus()
                             Webhook.send(string.format("🦈 Hạ Terrorshark (#%d)", State.tsCount), string.format("➕ **+$%s** | **+f%s**\n%s", Util.formatNum(dBeli), Util.formatNum(dFrag), Util.getStatsText()), 15105570, Mode.Kill)
                         else
-                            State.sbCount = State.sbCount + 1
-                            Util.updateStatus()
+                            State.sbCount = State.sbCount + 1; Util.updateStatus()
                             Webhook.send(string.format("🌊 Hạ Sea Beast (#%d)", State.sbCount), string.format("➕ **+$%s** | **+f%s**\n%s", Util.formatNum(dBeli), Util.formatNum(dFrag), Util.getStatsText()), 3066993, Mode.Kill)
                         end
                     end
@@ -1853,7 +1740,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN & ANTI-RUBBERBAND =====
+-- ===== MODULE: RESET AN TOÀN & 4-SIGNAL ANTI-KICK =====
 local function doSafeReset(kind, detail)
     local now = os.clock()
     if isStillDisconnected(now) then return end
@@ -1923,9 +1810,7 @@ task.spawn(function()
         if Util.isInDungeon() then
             if found or (game.PlaceId ~= CFG.DUNGEON_PLACE_ID and State.lastDungeonFloorAt > 0 and (now - State.lastDungeonFloorAt) > 180) then
                 State.inDungeonSession, State.currentFloor, State.currentMaxFloor = false, 0, nil
-            else
-                Util.resetBoatTimers(); State.maxTikiSince = nil; continue
-            end
+            else Util.resetBoatTimers(); State.maxTikiSince = nil; continue end
         end
         if found then
             local bh = found:FindFirstChildOfClass("Humanoid")
@@ -1971,24 +1856,75 @@ task.spawn(function()
     end
 end)
 
--- Vòng lặp chống giật (ANTI_RUBBER)
+-- Vòng lặp chống giật + 4 dấu hiệu chống kick sớm
 task.spawn(function()
     local AR = CFG.ANTI_RUBBER
+    local spike = { vel = nil, voidY = nil, air = nil, ping = nil }
+    local function clearSpikes() spike.vel, spike.voidY, spike.air, spike.ping = nil, nil, nil, nil end
+
     while State.active do
         task.wait(AR.sampleInterval)
-        if not State.active or not Settings.antiRubberReset then Util.resetRubberTimer(); table.clear(State.posHistory); continue end
+        if not State.active or not Settings.antiRubberReset then
+            clearSpikes(); Util.resetRubberTimer(); table.clear(State.posHistory); continue
+        end
         local now = os.clock()
         if isStillDisconnected(now) or (now - State.lastRubberReset) < AR.cooldownSec or Util.isBusyWithFruit() then
-            Util.resetRubberTimer(); table.clear(State.posHistory); continue
+            clearSpikes(); Util.resetRubberTimer(); table.clear(State.posHistory); continue
         end
         local char = player.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         if not hrp or not hum or hum.Health <= 0 then
-            Util.resetRubberTimer(); State.lastHrpRef = nil; table.clear(State.posHistory); continue
+            clearSpikes(); Util.resetRubberTimer(); State.lastHrpRef = nil; table.clear(State.posHistory); continue
         end
-        if hrp ~= State.lastHrpRef then State.lastHrpRef = hrp; Util.resetRubberTimer(); table.clear(State.posHistory) end
+        if hrp ~= State.lastHrpRef then
+            State.lastHrpRef = hrp; clearSpikes(); Util.resetRubberTimer(); table.clear(State.posHistory)
+        end
 
+        -- 1. Vận tốc ảo quá cao (> 350 st/s trong 1.5s)
+        local velMag = hrp.AssemblyLinearVelocity.Magnitude
+        if velMag > AR.maxVelSts then
+            spike.vel = spike.vel or now
+            if (now - spike.vel) >= AR.maxVelHold then
+                clearSpikes(); State.lastRubberReset = now
+                doSafeReset("ANTI_KICK", string.format("Vận tốc cao %.0f st/s", velMag))
+                continue
+            end
+        else spike.vel = nil end
+
+        -- 2. Rơi xuyên map / kẹt sâu dưới biển (Y < -120 trong 1.0s)
+        if hrp.Position.Y < AR.voidY then
+            spike.voidY = spike.voidY or now
+            if (now - spike.voidY) >= AR.voidHold then
+                clearSpikes(); State.lastRubberReset = now
+                doSafeReset("ANTI_KICK", string.format("Kẹt độ cao Y=%.0f", hrp.Position.Y))
+                continue
+            end
+        else spike.voidY = nil end
+
+        -- 3. Treo trên không Freefall/PlatformStanding quá 14s (khi không ngồi thuyền)
+        local hState = hum:GetState()
+        if (not hum.SeatPart) and (hState == Enum.HumanoidStateType.Freefall or hState == Enum.HumanoidStateType.PlatformStanding) then
+            spike.air = spike.air or now
+            if (now - spike.air) >= AR.airHold then
+                clearSpikes(); State.lastRubberReset = now
+                doSafeReset("ANTI_KICK", "Kẹt trên không quá 14s")
+                continue
+            end
+        else spike.air = nil end
+
+        -- 4. Ping quá cao (> 900ms liên tục 5.0s)
+        local pingMs = Util.getPingMs()
+        if pingMs > AR.maxPingMs then
+            spike.ping = spike.ping or now
+            if (now - spike.ping) >= AR.pingHold then
+                clearSpikes(); State.lastRubberReset = now
+                doSafeReset("ANTI_KICK", string.format("Ping cao %dms", pingMs))
+                continue
+            end
+        else spike.ping = nil end
+
+        -- 5. Anti-Rubberband đa điểm (scoreThreshold = 5.5)
         local hist = State.posHistory
         table.insert(hist, { t = now, p = hrp.Position })
         while #hist > 0 and (now - hist[1].t) > AR.windowSec do table.remove(hist, 1) end
@@ -2057,8 +1993,8 @@ task.spawn(function()
             end
             if State.rubberScore >= threshold then
                 local sc = State.rubberScore
-                Util.resetRubberTimer(); State.lastRubberReset = now
-                doSafeReset("ANTI_KICK", string.format("%s (điểm %.1f/%.0f): lặp %d lần, %d cú giật (%d đảo chiều), hiệu suất %.0f%%", tag, sc, threshold, revisitCount, bigJumpCount, bigJumpReversals, efficiency * 100))
+                clearSpikes(); Util.resetRubberTimer(); State.lastRubberReset = now
+                doSafeReset("ANTI_KICK", string.format("%s (điểm %.1f/%.1f): lặp %d lần, %d cú giật (%d đảo chiều), hiệu suất %.0f%%", tag, sc, threshold, revisitCount, bigJumpCount, bigJumpReversals, efficiency * 100))
             end
         end
     end
