@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (Upgraded UI & x2 Timer Anti-Kick Edition)
--- Safe Local Scope | Modern Card UI | Short Phone Tag/Noti | Dungeon Floor Fix (X/Y) | Relaxed x2 Timers | Max Tiki 90km/60s | Island Lock 2500m | ESP
+-- Usagi Hub - Blox Fruits Notifier (Modern Hub UI & Multi-Select Dropdown Edition)
+-- Sidebar Hub UI | Tag-only Content + Player Name | Multi-Select Checkboxes | Relaxed x2 Anti-Kick | Island Lock 2500m | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -8,6 +8,7 @@ end
 
 local CFG = {
     HUB_NAME = "Usagi Hub",
+    HUB_VERSION = "v2.5",
     LOGO_IMAGE_ID = "rbxassetid://88063678791667",
     LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg",
     LOGO_FILE = "dnt86210_logo.jpeg",
@@ -37,10 +38,12 @@ local CFG = {
         [73902483975735] = "Dungeon",
     },
     THEMES = {
-        { name = "Xanh đậm",  bg = Color3.fromRGB(13, 15, 23), card = Color3.fromRGB(22, 26, 38), stroke = Color3.fromRGB(45, 53, 76), accent = Color3.fromRGB(58, 120, 240) },
-        { name = "Tím neon",  bg = Color3.fromRGB(18, 12, 28), card = Color3.fromRGB(30, 21, 46), stroke = Color3.fromRGB(64, 44, 96), accent = Color3.fromRGB(152, 82, 245) },
-        { name = "Ngọc bích", bg = Color3.fromRGB(10, 20, 23), card = Color3.fromRGB(17, 34, 39), stroke = Color3.fromRGB(36, 72, 80), accent = Color3.fromRGB(26, 185, 162) },
-        { name = "Đỏ rượu",   bg = Color3.fromRGB(24, 12, 16), card = Color3.fromRGB(40, 20, 27), stroke = Color3.fromRGB(82, 42, 54), accent = Color3.fromRGB(225, 72, 92) },
+        { name = "Xanh đậm",   bg = Color3.fromRGB(13, 16, 24), sidebar = Color3.fromRGB(9, 12, 19),  card = Color3.fromRGB(20, 25, 37), drawer = Color3.fromRGB(15, 19, 29), stroke = Color3.fromRGB(40, 49, 72), accent = Color3.fromRGB(64, 128, 255) },
+        { name = "Tím neon",   bg = Color3.fromRGB(16, 12, 26), sidebar = Color3.fromRGB(11, 8, 19),  card = Color3.fromRGB(26, 20, 42), drawer = Color3.fromRGB(19, 14, 32), stroke = Color3.fromRGB(58, 42, 92), accent = Color3.fromRGB(158, 92, 255) },
+        { name = "Ngọc bích",  bg = Color3.fromRGB(10, 19, 22), sidebar = Color3.fromRGB(7, 14, 17),  card = Color3.fromRGB(16, 30, 35), drawer = Color3.fromRGB(12, 23, 27), stroke = Color3.fromRGB(34, 66, 76), accent = Color3.fromRGB(32, 198, 170) },
+        { name = "Đỏ rượu",    bg = Color3.fromRGB(21, 11, 15), sidebar = Color3.fromRGB(15, 8, 11),  card = Color3.fromRGB(34, 18, 24), drawer = Color3.fromRGB(25, 13, 18), stroke = Color3.fromRGB(72, 36, 48), accent = Color3.fromRGB(235, 76, 98) },
+        { name = "Hổ phách",   bg = Color3.fromRGB(18, 15, 12), sidebar = Color3.fromRGB(13, 11, 9),  card = Color3.fromRGB(29, 24, 19), drawer = Color3.fromRGB(22, 18, 14), stroke = Color3.fromRGB(66, 54, 40), accent = Color3.fromRGB(245, 168, 52) },
+        { name = "Cyan Cyber", bg = Color3.fromRGB(9, 14, 20),  sidebar = Color3.fromRGB(6, 10, 15),  card = Color3.fromRGB(15, 24, 34), drawer = Color3.fromRGB(11, 18, 26), stroke = Color3.fromRGB(32, 58, 78), accent = Color3.fromRGB(36, 212, 245) },
     },
     SCALES = { 0.75, 0.85, 1.0, 1.15 },
     GRAB_SPEEDS = { 160, 220, 280 },
@@ -98,6 +101,7 @@ local Svc = {
     UIS = game:GetService("UserInputService"),
     VU = game:GetService("VirtualUser"),
     Stats = game:GetService("Stats"),
+    Tween = game:GetService("TweenService"),
 }
 local player = Svc.Players.LocalPlayer or Svc.Players.PlayerAdded:Wait()
 
@@ -138,7 +142,23 @@ local Settings = {
     espBoat = true,
     espIsland = true,
     espFruit = true,
+    espSeaEnemy = false,
+    -- Bộ lọc đa chọn cho từng tính năng
+    killFilter = { SB = true, TS = true },
+    islandAlertFilter = { mirage = true, kitsune = true, frozen = true, prehistoric = true, fullmoon = true, nearmoon = true },
+    milestoneFilter = { beli = true, frag = true },
+    resetAlertFilter = { anti_kick = true, max_tiki = true, lost_boat = true, far_boat = true, dungeon = true, manual = true },
+    dungeonAlertFilter = { floor = true, clear = true },
+    espIslandFilter = { mirage = true, kitsune = true, frozen = true, prehistoric = true },
+    espEnemyFilter = { SB = true, TS = true },
 }
+
+local function mergeBoolTable(target, saved)
+    if type(saved) ~= "table" then return end
+    for k, v in pairs(saved) do
+        if target[k] ~= nil and type(v) == "boolean" then target[k] = v end
+    end
+end
 
 pcall(function()
     if isfile and readfile and isfile(CFG.CONFIG_FILE) then
@@ -168,6 +188,14 @@ pcall(function()
                 if type(s.espBoat) == "boolean" then Settings.espBoat = s.espBoat end
                 if type(s.espIsland) == "boolean" then Settings.espIsland = s.espIsland end
                 if type(s.espFruit) == "boolean" then Settings.espFruit = s.espFruit end
+                if type(s.espSeaEnemy) == "boolean" then Settings.espSeaEnemy = s.espSeaEnemy end
+                mergeBoolTable(Settings.killFilter, s.killFilter)
+                mergeBoolTable(Settings.islandAlertFilter, s.islandAlertFilter)
+                mergeBoolTable(Settings.milestoneFilter, s.milestoneFilter)
+                mergeBoolTable(Settings.resetAlertFilter, s.resetAlertFilter)
+                mergeBoolTable(Settings.dungeonAlertFilter, s.dungeonAlertFilter)
+                mergeBoolTable(Settings.espIslandFilter, s.espIslandFilter)
+                mergeBoolTable(Settings.espEnemyFilter, s.espEnemyFilter)
             end
         end
     end
@@ -177,7 +205,9 @@ local State = {
     active = true,
     connections = {}, textConns = {}, entityConns = {},
     watchedContainers = {}, watchedFolders = {},
-    guiRef = nil, statusLblRef = nil, pingLblRef = nil, applyVisualsRef = nil,
+    guiRef = nil, statusLblRef = nil, pingLblRef = nil,
+    sidePingLblRef = nil, sideSubLblRef = nil, dungeonCardLblRef = nil,
+    applyVisualsRef = nil,
 
     sbCount = 0, tsCount = 0,
     dungeonCount = (game.PlaceId == CFG.DUNGEON_PLACE_ID) and 1 or 0,
@@ -512,16 +542,29 @@ function Util.getStatsText()
 end
 
 function Util.updateStatus()
+    local p = Util.getPingMs()
+    local pingStr = p > 0 and (tostring(p) .. "ms") or "--ms"
+    local pingCol = p > 500 and Color3.fromRGB(255, 95, 95) or (p > 220 and Color3.fromRGB(255, 195, 70) or Color3.fromRGB(100, 232, 156))
     if State.pingLblRef and State.pingLblRef.Parent then
-        local p = Util.getPingMs()
-        State.pingLblRef.Text = p > 0 and (tostring(p) .. "ms") or "--ms"
-        State.pingLblRef.TextColor3 = p > 500 and Color3.fromRGB(255, 95, 95) or (p > 220 and Color3.fromRGB(255, 195, 70) or Color3.fromRGB(115, 235, 160))
+        State.pingLblRef.Text, State.pingLblRef.TextColor3 = pingStr, pingCol
+    end
+    if State.sidePingLblRef and State.sidePingLblRef.Parent then
+        State.sidePingLblRef.Text, State.sidePingLblRef.TextColor3 = pingStr, pingCol
+    end
+    if State.sideSubLblRef and State.sideSubLblRef.Parent then
+        State.sideSubLblRef.Text = Util.isInDungeon() and "Dungeon" or Util.getSeaLabel()
+    end
+    local fTxt = "Màn " .. Util.getFloorDisplay()
+    local eTxt = State.lastDungeonEnergyText ~= "" and State.lastDungeonEnergyText or "--"
+    if State.dungeonCardLblRef and State.dungeonCardLblRef.Parent then
+        State.dungeonCardLblRef.Text = string.format(
+            "Lượt: #%d  •  %s  •  NL: %s  •  Frag: f%s",
+            State.dungeonCount, fTxt, eTxt, Util.formatNum(Util.getDataValue("Fragments"))
+        )
     end
     if not (State.statusLblRef and State.statusLblRef.Parent) then return end
-    local fTxt = "Màn " .. Util.getFloorDisplay()
-    local eTxt = State.lastDungeonEnergyText ~= "" and (" • NL: " .. State.lastDungeonEnergyText) or ""
     if Util.isInDungeon() then
-        State.statusLblRef.Text = string.format("Dungeon #%d (%s)%s • f%s", State.dungeonCount, fTxt, eTxt, Util.formatNum(Util.getDataValue("Fragments")))
+        State.statusLblRef.Text = string.format("Dungeon #%d (%s) • NL: %s • f%s", State.dungeonCount, fTxt, eTxt, Util.formatNum(Util.getDataValue("Fragments")))
     else
         local _, _, moonShort = Util.getMoonState()
         State.statusLblRef.Text = string.format("%s • %s • Tiki %s • SB %d • TS %d", Util.getSeaLabel(), moonShort, Util.getTikiDistanceText(), State.sbCount, State.tsCount)
@@ -534,7 +577,9 @@ function Util.copyToClipboard(txt)
     return false
 end
 
+-- ===== WEBHOOK: CHỈ NHẮN DÒNG CHỮ KÈM TÊN USER KHI BẬT TAG =====
 function Webhook.buildShortReason(title, desc)
+    local u = player.Name
     local cleanTitle = tostring(title or ""):gsub("%*%*", "")
     local cleanDesc = tostring(desc or ""):gsub("%*%*", "")
     local lower = string.lower(cleanTitle)
@@ -542,71 +587,73 @@ function Webhook.buildShortReason(title, desc)
     local afterColon = cleanTitle:match(":%s*(.+)$")
     if afterColon then
         afterColon = afterColon:gsub("^%s+", ""):gsub("%s+$", "")
-        if cleanTitle:find("nhặt trái spawn", 1, true) then return "Nhặt " .. afterColon
-        elseif cleanTitle:find("kịp nhặt trái", 1, true) then return "Hụt " .. afterColon
-        elseif cleanTitle:find("Trái spawn:", 1, true) then return "Spawn " .. afterColon
-        elseif cleanTitle:find("trong người:", 1, true) then return "Có " .. afterColon end
+        local fruitName = afterColon:gsub("^[Tt][Rr][ÁáAa][Ii]%s+", "")
+        if cleanTitle:find("nhặt trái spawn", 1, true) then return u .. " đã nhặt trái " .. fruitName
+        elseif cleanTitle:find("kịp nhặt trái", 1, true) then return u .. " không kịp nhặt trái " .. fruitName
+        elseif cleanTitle:find("Trái spawn:", 1, true) then return u .. " thấy trái spawn " .. fruitName
+        elseif cleanTitle:find("trong người:", 1, true) then return u .. " có trái " .. fruitName end
     end
 
-    if lower:find("kitsune island", 1, true) then return "Kitsune"
-    elseif lower:find("mirage island", 1, true) then return "Mirage"
-    elseif lower:find("prehistoric island", 1, true) then return "Prehistoric"
-    elseif lower:find("frozen dimension", 1, true) then return "Frozen" end
+    if lower:find("kitsune island", 1, true) then return u .. " phát hiện Kitsune Island"
+    elseif lower:find("mirage island", 1, true) then return u .. " phát hiện Mirage Island"
+    elseif lower:find("prehistoric island", 1, true) then return u .. " phát hiện Prehistoric Island"
+    elseif lower:find("frozen dimension", 1, true) then return u .. " phát hiện Frozen Dimension" end
 
-    if lower:find("3/8", 1, true) and lower:find("full moon", 1, true) then return "Cận Full Moon 3/8"
-    elseif lower:find("4/8", 1, true) or lower:find("full moon", 1, true) then return "Full Moon 4/8" end
+    if lower:find("3/8", 1, true) and lower:find("full moon", 1, true) then return u .. " sắp Full Moon (3/8)"
+    elseif lower:find("4/8", 1, true) or lower:find("full moon", 1, true) then return u .. " đang có Full Moon (4/8)" end
 
     if cleanTitle:find("Văng game", 1, true) then
         local firstLine = cleanDesc:match("^([^\n]+)") or ""
         if firstLine:sub(1, #"⚠️") == "⚠️" then firstLine = firstLine:sub(#"⚠️" + 1) end
         firstLine = firstLine:gsub("^%s+", ""):gsub("%s+$", "")
-        if string.lower(firstLine):find("security kick", 1, true) then return "Văng: Security kick"
-        elseif firstLine ~= "" and #firstLine <= 45 then return "Văng: " .. firstLine end
-        return "Văng game"
+        if string.lower(firstLine):find("security kick", 1, true) then return u .. " bị văng: Security kick"
+        elseif firstLine ~= "" and #firstLine <= 45 then return u .. " bị văng: " .. firstLine end
+        return u .. " bị văng game"
     end
 
     if cleanTitle:find("Reset", 1, true) then
-        if cleanDesc:find("anti kick", 1, true) then return "Reset anti kick"
-        elseif cleanDesc:find(">90km", 1, true) then return "Reset >90km"
-        elseif cleanDesc:find("3000m - 5000m", 1, true) then return "Reset xa thuyền"
-        elseif cleanDesc:find("chưa reset", 1, true) then return "Reset mất thuyền (>3p)"
-        elseif cleanDesc:find("do mất thuyền", 1, true) then return "Reset mất thuyền"
-        elseif cleanDesc:find("chủ reset", 1, true) then return "Chủ reset"
+        if cleanDesc:find("anti kick", 1, true) then return u .. " reset để anti kick"
+        elseif cleanDesc:find(">90km", 1, true) then return u .. " reset do đi quá 90km"
+        elseif cleanDesc:find("3000m - 5000m", 1, true) then return u .. " reset do xa thuyền"
+        elseif cleanDesc:find("chưa reset", 1, true) then return u .. " reset do mất thuyền (>3p)"
+        elseif cleanDesc:find("do mất thuyền", 1, true) then return u .. " reset do mất thuyền"
+        elseif cleanDesc:find("chủ reset", 1, true) then return u .. " chủ tự reset"
         elseif cleanDesc:find("trong Dungeon", 1, true) then
             local fl = cleanDesc:match("Màn%s*([%d/]+)")
-            return fl and ("Reset Dungeon Màn " .. fl) or "Reset Dungeon"
+            return fl and (u .. " reset Dungeon Màn " .. fl) or (u .. " reset trong Dungeon")
         end
-        return "Reset nhân vật"
+        return u .. " đã reset nhân vật"
     end
 
     if cleanTitle:find("năng lượng Dungeon", 1, true) then
         local eTxt = cleanDesc:match("(%d+/%d+)")
-        return eTxt and ("NL Dungeon " .. eTxt) or "Thiếu NL Dungeon"
+        return eTxt and (u .. " thiếu NL Dungeon (" .. eTxt .. ")") or (u .. " thiếu NL Dungeon")
     elseif cleanTitle:find("Hoàn thành Dungeon", 1, true) then
         local n = cleanTitle:match("#(%d+)")
-        return n and ("Xong Dungeon #" .. n) or "Xong Dungeon"
+        return n and (u .. " xong Dungeon #" .. n) or (u .. " xong Dungeon")
     elseif cleanTitle:find("Dungeon", 1, true) and cleanTitle:find("Màn", 1, true) then
         local f = cleanTitle:match("Màn%s*([%d/]+)")
-        return f and ("Dungeon Màn " .. f) or "Dungeon"
+        return f and (u .. " qua Dungeon Màn " .. f) or (u .. " qua màn Dungeon")
     end
 
     if lower:find("terrorshark", 1, true) then
         local n = cleanTitle:match("#(%d+)")
-        return n and ("Hạ TS #" .. n) or "Terrorshark"
+        return n and (u .. " đã hạ Terrorshark #" .. n) or (u .. " đã hạ Terrorshark")
     elseif lower:find("sea beast", 1, true) then
         local n = cleanTitle:match("#(%d+)")
-        return n and ("Hạ SB #" .. n) or "Sea Beast"
+        return n and (u .. " đã hạ Sea Beast #" .. n) or (u .. " đã hạ Sea Beast")
     end
 
     if cleanTitle:find("Triệu Beli", 1, true) then
         local n = cleanTitle:match("(%d+)%s+Triệu")
-        return n and ("Mốc " .. n .. "M Beli") or "Mốc Beli"
+        return n and (u .. " đạt mốc " .. n .. "M Beli") or (u .. " đạt mốc Beli")
     elseif cleanTitle:find("Nghìn Fragments", 1, true) then
         local n = cleanTitle:match("(%d+)%s+Nghìn")
-        return n and ("Mốc " .. n .. "k Frag") or "Mốc Frag"
+        return n and (u .. " đạt mốc " .. n .. "k Frag") or (u .. " đạt mốc Frag")
     end
 
-    return cleanTitle:gsub("^%[[^%]]+%]%s*", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local fallback = cleanTitle:gsub("^%[[^%]]+%]%s*", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return fallback ~= "" and (u .. " " .. fallback) or u
 end
 
 function Webhook.send(title, desc, color, modeVal, sync, forceScope, customTag)
@@ -617,21 +664,24 @@ function Webhook.send(title, desc, color, modeVal, sync, forceScope, customTag)
         finalTitle = "[" .. scope .. "] " .. finalTitle
     end
     local shouldTag = (modeVal == 2 and CFG.ROLE_ID ~= "")
-    local shortNote = customTag or Webhook.buildShortReason(finalTitle, desc)
     local payload = {
         allowed_mentions = shouldTag and { roles = { CFG.ROLE_ID } } or { parse = {} },
         embeds = {{
             title = finalTitle,
             description = tostring(desc),
             color = color or 3447003,
-            footer = { text = CFG.HUB_NAME .. " • " .. scope },
+            footer = { text = CFG.HUB_NAME .. " • " .. player.Name .. " • " .. scope },
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }}
     }
-    if shouldTag then
-        payload.content = "<@&" .. CFG.ROLE_ID .. ">" .. (shortNote ~= "" and (" " .. shortNote) or "")
-    elseif shortNote ~= "" then
-        payload.content = shortNote
+    -- CHỈ gửi content text (kèm tên user Roblox) khi chế độ = TAG (modeVal == 2)
+    if modeVal == 2 then
+        local shortNote = customTag or Webhook.buildShortReason(finalTitle, desc)
+        if shouldTag then
+            payload.content = "<@&" .. CFG.ROLE_ID .. ">" .. (shortNote ~= "" and (" " .. shortNote) or "")
+        elseif shortNote ~= "" then
+            payload.content = shortNote
+        end
     end
     local function doPost()
         pcall(function()
@@ -772,7 +822,9 @@ do
         State.lastDungeonClearAt = now
         if State.dungeonCount == 0 then State.dungeonCount = 1 end
         Util.updateStatus()
-        Webhook.send(string.format("[Dungeon] ✅ Qua / Hoàn thành Dungeon #%d!", State.dungeonCount), "📌 " .. tostring(reason or "Đã qua màn Dungeon") .. "\n" .. Util.getStatsText(), 5763719, Mode.DungeonFloor, false, "Dungeon")
+        if Settings.dungeonAlertFilter.clear then
+            Webhook.send(string.format("[Dungeon] ✅ Qua / Hoàn thành Dungeon #%d!", State.dungeonCount), "📌 " .. tostring(reason or "Đã qua màn Dungeon") .. "\n" .. Util.getStatsText(), 5763719, Mode.DungeonFloor, false, "Dungeon")
+        end
     end
 
     function Dungeon.updateFloor(floorNum, maxNum)
@@ -790,7 +842,9 @@ do
         elseif State.dungeonCount == 0 then State.dungeonCount = 1 end
         State.currentFloor, State.currentMaxFloor, State.lastDungeonFloorAt = floorNum, maxNum, now
         Util.resetBoatTimers(); Util.updateStatus()
-        Webhook.send(string.format("[Dungeon] 🏰 Dungeon #%d • Màn %s", State.dungeonCount, Util.getFloorDisplay()), Util.getStatsText(), 3447003, Mode.DungeonFloor, false, "Dungeon")
+        if Settings.dungeonAlertFilter.floor then
+            Webhook.send(string.format("[Dungeon] 🏰 Dungeon #%d • Màn %s", State.dungeonCount, Util.getFloorDisplay()), Util.getStatsText(), 3447003, Mode.DungeonFloor, false, "Dungeon")
+        end
     end
 
     function Dungeon.isFloorObjName(name)
@@ -991,7 +1045,7 @@ do
     end
 end
 
--- ===== MODERN CARD UI (488 x 350) =====
+-- ===== MODERN HUB UI (530 x 356 | SIDEBAR + ACCORDION DROPDOWNS) =====
 do
     pcall(function()
         for _, container in ipairs({ (gethui and gethui()) or nil, Svc.CoreGui, player:FindFirstChild("PlayerGui") }) do
@@ -1005,6 +1059,26 @@ do
             end
         end
 
+        local UI = {
+            themeCallbacks = {},
+            pages = {},
+            tabItems = {},
+            activeTab = "Sea",
+            tabMeta = {
+                Sea     = { title = "Sea Event",  sub = "Cảnh báo sự kiện biển, boss, mốc tài nguyên & reset", hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                Dungeon = { title = "Dungeon",    sub = "Theo dõi tiến độ màn X/Y, hoàn thành & năng lượng",   hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                Fruit   = { title = "Devil Fruit", sub = "Cảnh báo trái dư, trái spawn & tự động bay nhặt",     hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                ESP     = { title = "ESP Visual", sub = "Bấm mũi tên ▼ sau dòng để tick từng mục muốn ESP",     hint = "Mỗi tính năng có bộ lọc riêng để tối ưu FPS trên điện thoại" },
+                Setting = { title = "Cài đặt",    sub = "Anti-Kick giãn x2, giao diện & tự động kết nối lại",   hint = "Ngưỡng Anti-Kick x2: >600 st/s (8s) • Y<-200 (9s) • Air 360s • Ping >1300 (24s)" },
+            },
+        }
+
+        local function getTheme() return CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1] end
+        local function tw(obj, props, dur)
+            pcall(function() Svc.Tween:Create(obj, TweenInfo.new(dur or 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play() end)
+        end
+        local function addCorner(inst, r) local c = Instance.new("UICorner", inst); c.CornerRadius = UDim.new(0, r); return c end
+        local function addStroke(inst, thk, col) local s = Instance.new("UIStroke", inst); s.Thickness = thk; s.Color = col; return s end
         local function makeRainbowSeq()
             return ColorSequence.new({
                 ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 75, 110)),
@@ -1015,11 +1089,11 @@ do
             })
         end
 
-        local function attachDraggable(obj, onTap)
+        local function attachDraggable(handle, target, onTap)
             local dragging, moved, dragInput, startPos, startObjPos = false, false, nil, nil, nil
-            Util.trackConn(obj.InputBegan:Connect(function(input)
+            Util.trackConn(handle.InputBegan:Connect(function(input)
                 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                    dragging, moved, dragInput, startPos, startObjPos = true, false, input, input.Position, obj.Position
+                    dragging, moved, dragInput, startPos, startObjPos = true, false, input, input.Position, target.Position
                 end
             end))
             Util.trackConn(Svc.UIS.InputChanged:Connect(function(input)
@@ -1028,7 +1102,7 @@ do
                     local delta = input.Position - startPos
                     if delta.Magnitude > 8 then moved = true end
                     if moved then
-                        obj.Position = UDim2.new(startObjPos.X.Scale, startObjPos.X.Offset + delta.X, startObjPos.Y.Scale, startObjPos.Y.Offset + delta.Y)
+                        target.Position = UDim2.new(startObjPos.X.Scale, startObjPos.X.Offset + delta.X, startObjPos.Y.Scale, startObjPos.Y.Offset + delta.Y)
                     end
                 end
             end))
@@ -1041,277 +1115,671 @@ do
             end))
         end
 
+        local function loadLogoInto(imgLbl, fallbackLbl)
+            task.spawn(function()
+                local loaded = false
+                local customAsset = getcustomasset or getsynasset
+                if customAsset and writefile and req then
+                    local ok, res = pcall(function() return req({ Url = CFG.LOGO_URL, Method = "GET" }) end)
+                    local body = ok and res and (res.Body or res.body)
+                    if body and #body > 0 and pcall(function() writefile(CFG.LOGO_FILE, body) end) then
+                        local got, asset = pcall(customAsset, CFG.LOGO_FILE)
+                        if got and asset and asset ~= "" and State.active and imgLbl.Parent then
+                            imgLbl.Image, imgLbl.ScaleType, loaded = asset, Enum.ScaleType.Crop, true
+                        end
+                    end
+                end
+                if not loaded and CFG.LOGO_IMAGE_ID ~= "" and State.active and imgLbl.Parent then
+                    imgLbl.Image, imgLbl.ScaleType, loaded = CFG.LOGO_IMAGE_ID, Enum.ScaleType.Crop, true
+                end
+                if loaded and State.active and fallbackLbl and fallbackLbl.Parent then fallbackLbl.Visible = false end
+            end)
+        end
+
         local parent = (gethui and gethui()) or Svc.CoreGui
         local gui = Instance.new("ScreenGui")
         gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset, gui.DisplayOrder, gui.ZIndexBehavior = "UsagiHub_Gui", false, true, 999, Enum.ZIndexBehavior.Sibling
         if not pcall(function() gui.Parent = parent end) or not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
         State.guiRef = gui
 
-        local logoBtn = Instance.new("ImageButton")
+        -- Nút logo nổi
+        local logoBtn = Instance.new("ImageButton", gui)
         logoBtn.Name, logoBtn.AnchorPoint, logoBtn.Size, logoBtn.Position = "ToggleLogo", Vector2.new(0.5, 0.5), UDim2.new(0, 46, 0, 46), UDim2.new(0.055, 0, 0.22, 0)
-        logoBtn.BackgroundColor3, logoBtn.BorderSizePixel, logoBtn.AutoButtonColor, logoBtn.ZIndex, logoBtn.Parent = Color3.fromRGB(16, 18, 28), 0, false, 10, gui
-        Instance.new("UICorner", logoBtn).CornerRadius = UDim.new(1, 0)
+        logoBtn.BackgroundColor3, logoBtn.BorderSizePixel, logoBtn.AutoButtonColor, logoBtn.ZIndex = Color3.fromRGB(16, 18, 28), 0, false, 10
+        addCorner(logoBtn, 99)
         local logoScale = Instance.new("UIScale", logoBtn)
-        local logoStroke = Instance.new("UIStroke", logoBtn)
-        logoStroke.Thickness, logoStroke.Color = 2.4, Color3.new(1, 1, 1)
+        local logoStroke = addStroke(logoBtn, 2.4, Color3.new(1, 1, 1))
         local logoGrad = Instance.new("UIGradient", logoStroke)
         logoGrad.Color = makeRainbowSeq()
+        local logoFallback = Instance.new("TextLabel", logoBtn)
+        logoFallback.Size, logoFallback.BackgroundTransparency, logoFallback.Text, logoFallback.TextColor3, logoFallback.Font, logoFallback.TextSize, logoFallback.ZIndex = UDim2.new(1, 0, 1, 0), 1, "Usagi\nHub", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9, 11
+        loadLogoInto(logoBtn, logoFallback)
 
-        local fallbackLbl = Instance.new("TextLabel", logoBtn)
-        fallbackLbl.Size, fallbackLbl.BackgroundTransparency, fallbackLbl.Text, fallbackLbl.TextColor3, fallbackLbl.Font, fallbackLbl.TextSize, fallbackLbl.ZIndex = UDim2.new(1, 0, 1, 0), 1, "Usagi\nHub", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9, 11
-
-        task.spawn(function()
-            local loaded = false
-            local customAsset = getcustomasset or getsynasset
-            if customAsset and writefile and req then
-                local ok, res = pcall(function() return req({ Url = CFG.LOGO_URL, Method = "GET" }) end)
-                local body = ok and res and (res.Body or res.body)
-                if body and #body > 0 and pcall(function() writefile(CFG.LOGO_FILE, body) end) then
-                    local got, asset = pcall(customAsset, CFG.LOGO_FILE)
-                    if got and asset and asset ~= "" and State.active and logoBtn.Parent then
-                        logoBtn.Image, logoBtn.ScaleType, loaded = asset, Enum.ScaleType.Crop, true
-                    end
-                end
-            end
-            if not loaded and CFG.LOGO_IMAGE_ID ~= "" and State.active and logoBtn.Parent then
-                logoBtn.Image, logoBtn.ScaleType, loaded = CFG.LOGO_IMAGE_ID, Enum.ScaleType.Crop, true
-            end
-            if loaded and State.active and fallbackLbl.Parent then fallbackLbl.Visible = false end
-        end)
-
-        local menu = Instance.new("Frame")
-        menu.Name, menu.AnchorPoint, menu.Size, menu.Position = "MainMenu", Vector2.new(0.5, 0.5), UDim2.new(0, 488, 0, 350), UDim2.new(0.5, 0, 0.5, 0)
-        menu.BackgroundColor3, menu.BorderSizePixel, menu.Visible, menu.ClipsDescendants, menu.ZIndex, menu.Parent = CFG.THEMES[1].bg, 0, false, true, 2, gui
-        Instance.new("UICorner", menu).CornerRadius = UDim.new(0, 14)
+        -- Khung Hub chính (530 x 356)
+        local menu = Instance.new("Frame", gui)
+        menu.Name, menu.AnchorPoint, menu.Size, menu.Position = "MainMenu", Vector2.new(0.5, 0.5), UDim2.new(0, 530, 0, 356), UDim2.new(0.5, 0, 0.5, 0)
+        menu.BackgroundColor3, menu.BorderSizePixel, menu.Visible, menu.ClipsDescendants, menu.ZIndex = getTheme().bg, 0, false, true, 2
+        addCorner(menu, 14)
         local menuScale = Instance.new("UIScale", menu)
-        local menuStroke = Instance.new("UIStroke", menu)
-        menuStroke.Thickness, menuStroke.Color = 2, Color3.new(1, 1, 1)
+        local menuStroke = addStroke(menu, 1.8, Color3.new(1, 1, 1))
         local menuGrad = Instance.new("UIGradient", menuStroke)
         menuGrad.Color = makeRainbowSeq()
 
         local rot = 0
         Util.trackConn(Svc.Run.RenderStepped:Connect(function(dt)
             if not State.active then return end
-            rot = (rot + dt * 110) % 360
+            rot = (rot + dt * 95) % 360
             logoGrad.Rotation = rot
             if menu.Visible then menuGrad.Rotation = rot end
         end))
 
-        local topBar = Instance.new("Frame", menu)
-        topBar.Size, topBar.Position, topBar.BackgroundTransparency = UDim2.new(1, -24, 0, 36), UDim2.new(0, 12, 0, 10), 1
-        attachDraggable(topBar)
-        attachDraggable(logoBtn, function() menu.Visible = not menu.Visible end)
+        attachDraggable(logoBtn, logoBtn, function()
+            if menu.Visible then
+                menu.Visible = false
+            else
+                local sc = CFG.SCALES[Settings.scaleIdx] or 1
+                menuScale.Scale = sc * 0.93
+                menu.Visible = true
+                tw(menuScale, { Scale = sc }, 0.16)
+            end
+        end)
 
-        local liveDot = Instance.new("Frame", topBar)
-        liveDot.Size, liveDot.Position, liveDot.BackgroundColor3, liveDot.BorderSizePixel = UDim2.new(0, 8, 0, 8), UDim2.new(0, 0, 0.5, -4), Color3.fromRGB(65, 235, 145), 0
-        Instance.new("UICorner", liveDot).CornerRadius = UDim.new(1, 0)
+        -- SIDEBAR TRÁI (138px)
+        local sidebar = Instance.new("Frame", menu)
+        sidebar.Size, sidebar.Position, sidebar.BorderSizePixel = UDim2.new(0, 138, 1, 0), UDim2.new(0, 0, 0, 0), 0
+        addCorner(sidebar, 14)
+        -- che góc bo bên phải của sidebar
+        local sideMask = Instance.new("Frame", sidebar)
+        sideMask.Size, sideMask.Position, sideMask.BorderSizePixel = UDim2.new(0, 14, 1, 0), UDim2.new(1, -14, 0, 0), 0
+        local sideDiv = Instance.new("Frame", menu)
+        sideDiv.Size, sideDiv.Position, sideDiv.BorderSizePixel = UDim2.new(0, 1, 1, 0), UDim2.new(0, 138, 0, 0), 0
 
-        local title = Instance.new("TextLabel", topBar)
-        title.Size, title.Position, title.BackgroundTransparency, title.Text, title.TextColor3, title.Font, title.TextSize, title.TextXAlignment = UDim2.new(0, 82, 1, 0), UDim2.new(0, 14, 0, 0), 1, CFG.HUB_NAME, Color3.new(1, 1, 1), Enum.Font.GothamBlack, 14, Enum.TextXAlignment.Left
+        local brandArea = Instance.new("Frame", sidebar)
+        brandArea.Size, brandArea.Position, brandArea.BackgroundTransparency = UDim2.new(1, 0, 0, 54), UDim2.new(0, 0, 0, 0), 1
+        attachDraggable(brandArea, menu)
 
-        local tabBar = Instance.new("Frame", topBar)
-        tabBar.Size, tabBar.Position, tabBar.BackgroundColor3, tabBar.BorderSizePixel = UDim2.new(0, 326, 0, 28), UDim2.new(0, 96, 0.5, -14), Color3.fromRGB(18, 21, 32), 0
-        Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
-        local tabBarStroke = Instance.new("UIStroke", tabBar)
-        tabBarStroke.Thickness, tabBarStroke.Color = 1, CFG.THEMES[1].stroke
+        local miniLogo = Instance.new("ImageLabel", brandArea)
+        miniLogo.Size, miniLogo.Position, miniLogo.BackgroundColor3, miniLogo.BorderSizePixel = UDim2.new(0, 30, 0, 30), UDim2.new(0, 11, 0.5, -15), Color3.fromRGB(22, 26, 38), 0
+        addCorner(miniLogo, 99)
+        local miniLogoStroke = addStroke(miniLogo, 1.5, getTheme().accent)
+        local miniFallback = Instance.new("TextLabel", miniLogo)
+        miniFallback.Size, miniFallback.BackgroundTransparency, miniFallback.Text, miniFallback.TextColor3, miniFallback.Font, miniFallback.TextSize = UDim2.new(1, 0, 1, 0), 1, "UH", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
+        loadLogoInto(miniLogo, miniFallback)
 
-        local closeBtn = Instance.new("TextButton", topBar)
-        closeBtn.AnchorPoint, closeBtn.Size, closeBtn.Position, closeBtn.BackgroundColor3, closeBtn.Text, closeBtn.TextColor3, closeBtn.Font, closeBtn.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 28, 0, 28), UDim2.new(1, 0, 0.5, 0), Color3.fromRGB(38, 43, 60), "×", Color3.fromRGB(220, 225, 240), Enum.Font.GothamBold, 16
-        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+        local brandTitle = Instance.new("TextLabel", brandArea)
+        brandTitle.Size, brandTitle.Position, brandTitle.BackgroundTransparency, brandTitle.Text, brandTitle.TextColor3, brandTitle.Font, brandTitle.TextSize, brandTitle.TextXAlignment = UDim2.new(1, -50, 0, 18), UDim2.new(0, 48, 0, 11), 1, CFG.HUB_NAME, Color3.fromRGB(248, 250, 255), Enum.Font.GothamBlack, 12, Enum.TextXAlignment.Left
 
-        local dividerTop = Instance.new("Frame", menu)
-        dividerTop.Size, dividerTop.Position, dividerTop.BackgroundColor3, dividerTop.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 0, 52), CFG.THEMES[1].stroke, 0
+        local brandSub = Instance.new("TextLabel", brandArea)
+        brandSub.Size, brandSub.Position, brandSub.BackgroundTransparency, brandSub.Text, brandSub.TextColor3, brandSub.Font, brandSub.TextSize, brandSub.TextXAlignment = UDim2.new(1, -50, 0, 14), UDim2.new(0, 48, 0, 28), 1, "Blox Fruits • " .. CFG.HUB_VERSION, Color3.fromRGB(132, 144, 174), Enum.Font.GothamMedium, 8, Enum.TextXAlignment.Left
 
-        local hint = Instance.new("TextLabel", menu)
-        hint.Size, hint.Position, hint.BackgroundTransparency, hint.Text, hint.TextColor3, hint.Font, hint.TextSize, hint.TextXAlignment = UDim2.new(1, -24, 0, 14), UDim2.new(0, 12, 0, 58), 1, "Chế độ: OFF  →  NOTI (gọn, không tag)  →  TAG Role (@ping)", Color3.fromRGB(145, 158, 192), Enum.Font.Gotham, 9, Enum.TextXAlignment.Left
+        local brandLine = Instance.new("Frame", sidebar)
+        brandLine.Size, brandLine.Position, brandLine.BorderSizePixel = UDim2.new(1, -20, 0, 1), UDim2.new(0, 10, 0, 54), 0
 
-        local pages, tabBtns, triUpdaters, cardFrames, cardStrokes, accentBadges = {}, {}, {}, {}, {}, {}
+        local navList = Instance.new("Frame", sidebar)
+        navList.Size, navList.Position, navList.BackgroundTransparency = UDim2.new(1, -16, 0, 224), UDim2.new(0, 8, 0, 62), 1
+        local navLayout = Instance.new("UIListLayout", navList)
+        navLayout.Padding, navLayout.SortOrder = UDim.new(0, 5), Enum.SortOrder.LayoutOrder
+
+        -- Profile mini-card ở đáy sidebar
+        local profCard = Instance.new("Frame", sidebar)
+        profCard.Size, profCard.Position, profCard.BorderSizePixel = UDim2.new(1, -16, 0, 46), UDim2.new(0, 8, 1, -54), 0
+        addCorner(profCard, 9)
+        local profStroke = addStroke(profCard, 1, getTheme().stroke)
+
+        local avatarImg = Instance.new("ImageLabel", profCard)
+        avatarImg.Size, avatarImg.Position, avatarImg.BackgroundColor3, avatarImg.BorderSizePixel = UDim2.new(0, 28, 0, 28), UDim2.new(0, 7, 0.5, -14), Color3.fromRGB(30, 36, 52), 0
+        addCorner(avatarImg, 99)
+        task.spawn(function()
+            local ok, url = pcall(function()
+                return Svc.Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+            end)
+            if ok and url and State.active and avatarImg.Parent then avatarImg.Image = url end
+        end)
+
+        local profName = Instance.new("TextLabel", profCard)
+        profName.Size, profName.Position, profName.BackgroundTransparency, profName.Text, profName.TextColor3, profName.Font, profName.TextSize, profName.TextXAlignment, profName.TextTruncate = UDim2.new(1, -44, 0, 14), UDim2.new(0, 40, 0, 8), 1, player.Name, Color3.fromRGB(240, 244, 255), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+
+        local sideSubLbl = Instance.new("TextLabel", profCard)
+        sideSubLbl.Size, sideSubLbl.Position, sideSubLbl.BackgroundTransparency, sideSubLbl.Text, sideSubLbl.TextColor3, sideSubLbl.Font, sideSubLbl.TextSize, sideSubLbl.TextXAlignment = UDim2.new(0, 40, 0, 14), UDim2.new(0, 40, 0, 23), 1, Util.getLocationLabel(), Color3.fromRGB(132, 144, 174), Enum.Font.Gotham, 8, Enum.TextXAlignment.Left
+        State.sideSubLblRef = sideSubLbl
+
+        local sidePingLbl = Instance.new("TextLabel", profCard)
+        sidePingLbl.AnchorPoint, sidePingLbl.Size, sidePingLbl.Position, sidePingLbl.BackgroundTransparency, sidePingLbl.Text, sidePingLbl.TextColor3, sidePingLbl.Font, sidePingLbl.TextSize, sidePingLbl.TextXAlignment = Vector2.new(1, 0), UDim2.new(0, 38, 0, 14), UDim2.new(1, -6, 0, 23), 1, "--ms", Color3.fromRGB(100, 232, 156), Enum.Font.GothamBlack, 8, Enum.TextXAlignment.Right
+        State.sidePingLblRef = sidePingLbl
+
+        -- KHU VỰC PHẢI (391px)
+        local rightArea = Instance.new("Frame", menu)
+        rightArea.Size, rightArea.Position, rightArea.BackgroundTransparency = UDim2.new(1, -139, 1, 0), UDim2.new(0, 139, 0, 0), 1
+
+        local topBar = Instance.new("Frame", rightArea)
+        topBar.Size, topBar.Position, topBar.BackgroundTransparency = UDim2.new(1, 0, 0, 50), UDim2.new(0, 0, 0, 0), 1
+        attachDraggable(topBar, menu)
+
+        local headTitle = Instance.new("TextLabel", topBar)
+        headTitle.Size, headTitle.Position, headTitle.BackgroundTransparency, headTitle.Text, headTitle.TextColor3, headTitle.Font, headTitle.TextSize, headTitle.TextXAlignment = UDim2.new(1, -56, 0, 20), UDim2.new(0, 14, 0, 8), 1, "Sea Event", Color3.fromRGB(248, 250, 255), Enum.Font.GothamBlack, 14, Enum.TextXAlignment.Left
+
+        local headSub = Instance.new("TextLabel", topBar)
+        headSub.Size, headSub.Position, headSub.BackgroundTransparency, headSub.Text, headSub.TextColor3, headSub.Font, headSub.TextSize, headSub.TextXAlignment, headSub.TextTruncate = UDim2.new(1, -56, 0, 14), UDim2.new(0, 14, 0, 27), 1, "", Color3.fromRGB(132, 146, 178), Enum.Font.Gotham, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+
+        local minBtn = Instance.new("TextButton", topBar)
+        minBtn.AnchorPoint, minBtn.Size, minBtn.Position, minBtn.BackgroundColor3, minBtn.Text, minBtn.TextColor3, minBtn.Font, minBtn.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 28, 0, 26), UDim2.new(1, -12, 0.5, 0), Color3.fromRGB(30, 36, 52), "—", Color3.fromRGB(220, 226, 244), Enum.Font.GothamBold, 14
+        addCorner(minBtn, 7)
+        minBtn.MouseButton1Click:Connect(function() menu.Visible = false end)
+
+        local headLine = Instance.new("Frame", rightArea)
+        headLine.Size, headLine.Position, headLine.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 0, 50), 0
+
+        local hintLbl = Instance.new("TextLabel", rightArea)
+        hintLbl.Size, hintLbl.Position, hintLbl.BackgroundTransparency, hintLbl.Text, hintLbl.TextColor3, hintLbl.Font, hintLbl.TextSize, hintLbl.TextXAlignment, hintLbl.TextTruncate = UDim2.new(1, -24, 0, 14), UDim2.new(0, 12, 0, 54), 1, "", Color3.fromRGB(122, 138, 174), Enum.Font.GothamMedium, 8, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+
+        -- FOOTER BAR
+        local footLine = Instance.new("Frame", rightArea)
+        footLine.Size, footLine.Position, footLine.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 1, -44), 0
+
+        local footer = Instance.new("Frame", rightArea)
+        footer.Size, footer.Position, footer.BackgroundTransparency = UDim2.new(1, -24, 0, 32), UDim2.new(0, 12, 1, -38), 1
+
+        local statusLbl = Instance.new("TextLabel", footer)
+        statusLbl.Size, statusLbl.BackgroundTransparency, statusLbl.TextColor3, statusLbl.Font, statusLbl.TextSize, statusLbl.TextXAlignment, statusLbl.TextTruncate = UDim2.new(1, -124, 1, 0), 1, Color3.fromRGB(196, 210, 236), Enum.Font.GothamBold, 8, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+        State.statusLblRef = statusLbl
+
+        local checkBtn = Instance.new("TextButton", footer)
+        checkBtn.AnchorPoint, checkBtn.Size, checkBtn.Position, checkBtn.Text, checkBtn.TextColor3, checkBtn.Font, checkBtn.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 62, 0, 26), UDim2.new(1, -56, 0.5, 0), "CHECK", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9
+        addCorner(checkBtn, 7)
+
+        local stopBtn = Instance.new("TextButton", footer)
+        stopBtn.AnchorPoint, stopBtn.Size, stopBtn.Position, stopBtn.BackgroundColor3, stopBtn.Text, stopBtn.TextColor3, stopBtn.Font, stopBtn.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 50, 0, 26), UDim2.new(1, 0, 0.5, 0), Color3.fromRGB(205, 58, 68), "TẮT", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9
+        addCorner(stopBtn, 7)
+
+        local function registerTheme(fn) table.insert(UI.themeCallbacks, fn) end
+        local function applyVisuals()
+            local th = getTheme()
+            local sc = CFG.SCALES[Settings.scaleIdx] or 1
+            menu.BackgroundColor3, menuScale.Scale, logoScale.Scale = th.bg, sc, sc
+            sidebar.BackgroundColor3, sideMask.BackgroundColor3 = th.sidebar, th.sidebar
+            sideDiv.BackgroundColor3, brandLine.BackgroundColor3, headLine.BackgroundColor3, footLine.BackgroundColor3 = th.stroke, th.stroke, th.stroke, th.stroke
+            profCard.BackgroundColor3, profStroke.Color, miniLogoStroke.Color = th.card, th.stroke, th.accent
+            minBtn.BackgroundColor3, checkBtn.BackgroundColor3 = th.card, th.accent
+            for _, p in pairs(UI.pages) do p.ScrollBarImageColor3 = th.accent end
+            for key, item in pairs(UI.tabItems) do
+                local active = (key == UI.activeTab)
+                item.btn.BackgroundColor3 = active and th.card or th.sidebar
+                item.btn.BackgroundTransparency = active and 0 or 1
+                item.stroke.Color = active and th.accent or th.stroke
+                item.stroke.Transparency = active and 0.45 or 1
+                item.bar.BackgroundColor3 = th.accent
+                item.bar.Visible = active
+                item.lbl.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(160, 172, 198)
+            end
+            for _, fn in ipairs(UI.themeCallbacks) do fn(th) end
+        end
+        State.applyVisualsRef = applyVisuals
+
+        -- HELPER TẠO TRANG & COMPONENT CARD + ACCORDION DROPDOWN
         local function createPage(name)
-            local p = Instance.new("ScrollingFrame", menu)
-            p.Name, p.Size, p.Position, p.BackgroundTransparency, p.BorderSizePixel, p.ScrollBarThickness, p.CanvasSize, p.AutomaticCanvasSize, p.Visible = name, UDim2.new(1, -24, 1, -128), UDim2.new(0, 12, 0, 78), 1, 0, 3, UDim2.new(0, 0, 0, 0), Enum.AutomaticSize.Y, false
-            Instance.new("UIPadding", p).PaddingRight = UDim.new(0, 6)
-            local grid = Instance.new("UIGridLayout", p)
-            grid.CellSize, grid.CellPadding, grid.SortOrder = UDim2.new(0.492, -3, 0, 44), UDim2.new(0, 8, 0, 8), Enum.SortOrder.LayoutOrder
-            pages[name] = p
+            local p = Instance.new("ScrollingFrame", rightArea)
+            p.Name, p.Size, p.Position, p.BackgroundTransparency, p.BorderSizePixel = name, UDim2.new(1, -20, 1, -120), UDim2.new(0, 12, 0, 72), 1, 0
+            p.ScrollBarThickness, p.ScrollBarImageColor3, p.CanvasSize, p.AutomaticCanvasSize, p.Visible = 3, getTheme().accent, UDim2.new(0, 0, 0, 0), Enum.AutomaticSize.Y, false
+            local pad = Instance.new("UIPadding", p)
+            pad.PaddingRight, pad.PaddingBottom, pad.PaddingTop = UDim.new(0, 8), UDim.new(0, 8), UDim.new(0, 2)
+            local layout = Instance.new("UIListLayout", p)
+            layout.Padding, layout.SortOrder = UDim.new(0, 6), Enum.SortOrder.LayoutOrder
+            UI.pages[name] = p
             return p
         end
 
-        local pageSea, pageDungeon, pageFruit, pageSetting = createPage("Sea"), createPage("Dungeon"), createPage("Fruit"), createPage("Setting")
-
-        local function applyModeStyle(btn, st, badge, dot, m)
-            local th = CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]
-            if m == 0 then
-                btn.BackgroundColor3, st.Color, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = th.card, th.stroke, Color3.fromRGB(62, 68, 86), "OFF", Color3.fromRGB(98, 106, 128)
-            elseif m == 1 then
-                btn.BackgroundColor3, st.Color, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = Color3.fromRGB(20, 40, 68), Color3.fromRGB(48, 118, 210), Color3.fromRGB(46, 128, 238), "NOTI", Color3.fromRGB(78, 178, 255)
-            else
-                btn.BackgroundColor3, st.Color, badge.BackgroundColor3, badge.Text, dot.BackgroundColor3 = Color3.fromRGB(54, 34, 20), Color3.fromRGB(215, 130, 38), Color3.fromRGB(240, 145, 38), "TAG", Color3.fromRGB(255, 185, 65)
-            end
+        local function addSection(page, titleText, order)
+            local f = Instance.new("Frame", page)
+            f.LayoutOrder, f.Size, f.BackgroundTransparency = order, UDim2.new(1, 0, 0, 18), 1
+            local lbl = Instance.new("TextLabel", f)
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency, lbl.Text, lbl.Font, lbl.TextSize, lbl.TextXAlignment = UDim2.new(1, 0, 1, 0), UDim2.new(0, 2, 0, 0), 1, string.upper(titleText), Enum.Font.GothamBlack, 9, Enum.TextXAlignment.Left
+            registerTheme(function(th) lbl.TextColor3 = th.accent end)
+            lbl.TextColor3 = getTheme().accent
         end
 
-        local function makeTriBtn(parentFrame, labelText, key, order)
-            local btn = Instance.new("TextButton", parentFrame)
-            btn.LayoutOrder, btn.AutoButtonColor, btn.Text = order, false, ""
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
-            local st = Instance.new("UIStroke", btn)
-            st.Thickness = 1
-            local dot = Instance.new("Frame", btn)
-            dot.Size, dot.Position, dot.BorderSizePixel = UDim2.new(0, 7, 0, 7), UDim2.new(0, 10, 0.5, -3), 0
-            Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-            local lbl = Instance.new("TextLabel", btn)
-            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -76, 1, 0), UDim2.new(0, 23, 0, 0), 1
-            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(242, 245, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
-            local badge = Instance.new("TextLabel", btn)
-            badge.Size, badge.Position, badge.TextColor3, badge.Font, badge.TextSize = UDim2.new(0, 44, 0, 22), UDim2.new(1, -52, 0.5, -11), Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
-            Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
-            applyModeStyle(btn, st, badge, dot, Mode[key])
-            table.insert(triUpdaters, function() applyModeStyle(btn, st, badge, dot, Mode[key]) end)
-            btn.MouseButton1Click:Connect(function()
-                Mode[key] = (Mode[key] + 1) % 3
-                applyModeStyle(btn, st, badge, dot, Mode[key])
+        local function addInfoCard(page, titleText, initBody, order)
+            local th = getTheme()
+            local card = Instance.new("Frame", page)
+            card.LayoutOrder, card.Size, card.BackgroundColor3, card.BorderSizePixel = order, UDim2.new(1, 0, 0, 50), th.card, 0
+            addCorner(card, 9)
+            local st = addStroke(card, 1, th.stroke)
+            local t = Instance.new("TextLabel", card)
+            t.Size, t.Position, t.BackgroundTransparency, t.Text, t.TextColor3, t.Font, t.TextSize, t.TextXAlignment = UDim2.new(1, -20, 0, 16), UDim2.new(0, 11, 0, 7), 1, titleText, Color3.fromRGB(240, 245, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left
+            local b = Instance.new("TextLabel", card)
+            b.Size, b.Position, b.BackgroundTransparency, b.Text, b.TextColor3, b.Font, b.TextSize, b.TextXAlignment, b.TextTruncate = UDim2.new(1, -20, 0, 16), UDim2.new(0, 11, 0, 25), 1, initBody, Color3.fromRGB(165, 182, 214), Enum.Font.GothamMedium, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+            registerTheme(function(nt) card.BackgroundColor3, st.Color = nt.card, nt.stroke end)
+            return b
+        end
+
+        local function makeCardWrapper(page, order)
+            local wrap = Instance.new("Frame", page)
+            wrap.LayoutOrder, wrap.Size, wrap.AutomaticSize, wrap.BackgroundTransparency = order, UDim2.new(1, 0, 0, 0), Enum.AutomaticSize.Y, 1
+            local wl = Instance.new("UIListLayout", wrap)
+            wl.Padding, wl.SortOrder = UDim.new(0, 4), Enum.SortOrder.LayoutOrder
+            local row = Instance.new("Frame", wrap)
+            row.LayoutOrder, row.Size, row.BackgroundColor3, row.BorderSizePixel = 1, UDim2.new(1, 0, 0, 40), getTheme().card, 0
+            addCorner(row, 9)
+            local rowStroke = addStroke(row, 1, getTheme().stroke)
+            return wrap, row, rowStroke
+        end
+
+        local function makeDropPill(row, rightOffset, width, initText)
+            local th = getTheme()
+            local btn = Instance.new("TextButton", row)
+            btn.AnchorPoint, btn.Size, btn.Position, btn.BackgroundColor3, btn.AutoButtonColor, btn.Text = Vector2.new(1, 0.5), UDim2.new(0, width, 0, 24), UDim2.new(1, -rightOffset, 0.5, 0), th.drawer, false, ""
+            addCorner(btn, 6)
+            local st = addStroke(btn, 1, th.stroke)
+            local txt = Instance.new("TextLabel", btn)
+            txt.Size, txt.Position, txt.BackgroundTransparency, txt.Text, txt.TextColor3, txt.Font, txt.TextSize, txt.TextXAlignment, txt.TextTruncate = UDim2.new(1, -20, 1, 0), UDim2.new(0, 6, 0, 0), 1, initText, Color3.fromRGB(224, 232, 248), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Center, Enum.TextTruncate.AtEnd
+            local arr = Instance.new("TextLabel", btn)
+            arr.AnchorPoint, arr.Size, arr.Position, arr.BackgroundTransparency, arr.Text, arr.TextColor3, arr.Font, arr.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 14, 1, 0), UDim2.new(1, -2, 0.5, 0), 1, "▼", Color3.fromRGB(165, 180, 212), Enum.Font.GothamBold, 7
+            return btn, st, txt, arr
+        end
+
+        local function makeMultiDrawer(wrap, options, filterTbl, onUpdate)
+            local th = getTheme()
+            local drawer = Instance.new("Frame", wrap)
+            drawer.LayoutOrder, drawer.Size, drawer.AutomaticSize, drawer.BackgroundColor3, drawer.BorderSizePixel, drawer.Visible = 2, UDim2.new(1, 0, 0, 0), Enum.AutomaticSize.Y, th.drawer, 0, false
+            addCorner(drawer, 9)
+            local dStroke = addStroke(drawer, 1, th.stroke)
+            local pad = Instance.new("UIPadding", drawer)
+            pad.PaddingTop, pad.PaddingBottom, pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 8), UDim.new(0, 8)
+            local dl = Instance.new("UIListLayout", drawer)
+            dl.Padding, dl.SortOrder = UDim.new(0, 4), Enum.SortOrder.LayoutOrder
+
+            local bar = Instance.new("Frame", drawer)
+            bar.LayoutOrder, bar.Size, bar.BackgroundTransparency = 0, UDim2.new(1, 0, 0, 20), 1
+            local allBtn = Instance.new("TextButton", bar)
+            allBtn.Size, allBtn.Position, allBtn.BackgroundColor3, allBtn.Text, allBtn.TextColor3, allBtn.Font, allBtn.TextSize = UDim2.new(0, 72, 1, 0), UDim2.new(0, 0, 0, 0), th.card, "Chọn hết", Color3.fromRGB(190, 224, 255), Enum.Font.GothamBold, 8
+            addCorner(allBtn, 5)
+            local noneBtn = Instance.new("TextButton", bar)
+            noneBtn.Size, noneBtn.Position, noneBtn.BackgroundColor3, noneBtn.Text, noneBtn.TextColor3, noneBtn.Font, noneBtn.TextSize = UDim2.new(0, 62, 1, 0), UDim2.new(0, 78, 0, 0), th.card, "Bỏ hết", Color3.fromRGB(235, 175, 180), Enum.Font.GothamBold, 8
+            addCorner(noneBtn, 5)
+
+            local optRefs = {}
+            local function countSelected()
+                local c = 0
+                for _, o in ipairs(options) do if filterTbl[o.key] then c = c + 1 end end
+                return c
+            end
+            local function refresh()
+                local nt = getTheme()
+                for _, r in ipairs(optRefs) do
+                    local on = filterTbl[r.key] == true
+                    r.box.BackgroundColor3 = on and nt.accent or nt.card
+                    r.boxStroke.Color = on and nt.accent or nt.stroke
+                    r.chk.Visible = on
+                    r.lbl.TextColor3 = on and Color3.fromRGB(246, 248, 255) or Color3.fromRGB(150, 162, 188)
+                end
+                if onUpdate then onUpdate(countSelected(), #options) end
+            end
+
+            for i, opt in ipairs(options) do
+                local ob = Instance.new("TextButton", drawer)
+                ob.LayoutOrder, ob.Size, ob.BackgroundColor3, ob.AutoButtonColor, ob.Text = i, UDim2.new(1, 0, 0, 26), th.card, false, ""
+                addCorner(ob, 6)
+                local box = Instance.new("Frame", ob)
+                box.Size, box.Position, box.BackgroundColor3, box.BorderSizePixel = UDim2.new(0, 16, 0, 16), UDim2.new(0, 7, 0.5, -8), th.card, 0
+                addCorner(box, 4)
+                local boxStroke = addStroke(box, 1.2, th.stroke)
+                local chk = Instance.new("TextLabel", box)
+                chk.Size, chk.BackgroundTransparency, chk.Text, chk.TextColor3, chk.Font, chk.TextSize = UDim2.new(1, 0, 1, 0), 1, "✓", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 11
+                local lbl = Instance.new("TextLabel", ob)
+                lbl.Size, lbl.Position, lbl.BackgroundTransparency, lbl.Text, lbl.Font, lbl.TextSize, lbl.TextXAlignment = UDim2.new(1, -34, 1, 0), UDim2.new(0, 30, 0, 0), 1, opt.label, Enum.Font.GothamMedium, 10, Enum.TextXAlignment.Left
+                table.insert(optRefs, { key = opt.key, btn = ob, box = box, boxStroke = boxStroke, chk = chk, lbl = lbl })
+                ob.MouseButton1Click:Connect(function()
+                    filterTbl[opt.key] = not filterTbl[opt.key]
+                    refresh()
+                    Util.saveConfig()
+                end)
+            end
+
+            allBtn.MouseButton1Click:Connect(function()
+                for _, o in ipairs(options) do filterTbl[o.key] = true end
+                refresh(); Util.saveConfig()
+            end)
+            noneBtn.MouseButton1Click:Connect(function()
+                for _, o in ipairs(options) do filterTbl[o.key] = false end
+                refresh(); Util.saveConfig()
+            end)
+
+            registerTheme(function(nt)
+                drawer.BackgroundColor3, dStroke.Color = nt.drawer, nt.stroke
+                allBtn.BackgroundColor3, noneBtn.BackgroundColor3 = nt.card, nt.card
+                for _, r in ipairs(optRefs) do r.btn.BackgroundColor3 = nt.card end
+                refresh()
+            end)
+            refresh()
+            return drawer, countSelected
+        end
+
+        local function makeTriRow(page, labelText, modeKey, order, multiOpts, filterTbl)
+            local wrap, row, rowStroke = makeCardWrapper(page, order)
+            local dot = Instance.new("Frame", row)
+            dot.Size, dot.Position, dot.BorderSizePixel = UDim2.new(0, 7, 0, 7), UDim2.new(0, 11, 0.5, -3), 0
+            addCorner(dot, 99)
+
+            local hasMulti = (multiOpts ~= nil and filterTbl ~= nil)
+            local lbl = Instance.new("TextLabel", row)
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, hasMulti and -140 or -80, 1, 0), UDim2.new(0, 24, 0, 0), 1
+            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(244, 246, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+
+            local modeBtn = Instance.new("TextButton", row)
+            modeBtn.AnchorPoint, modeBtn.Size, modeBtn.Position, modeBtn.AutoButtonColor, modeBtn.Font, modeBtn.TextSize, modeBtn.TextColor3 = Vector2.new(1, 0.5), UDim2.new(0, 44, 0, 24), UDim2.new(1, -9, 0.5, 0), false, Enum.Font.GothamBlack, 9, Color3.new(1, 1, 1)
+            addCorner(modeBtn, 6)
+
+            local open, dropBtn, dropStroke, dropTxt, dropArr = false, nil, nil, nil, nil
+            local function styleRow()
+                local th, m = getTheme(), Mode[modeKey]
+                row.BackgroundColor3 = th.card
+                rowStroke.Color = open and th.accent or (m == 1 and Color3.fromRGB(48, 118, 210) or (m == 2 and Color3.fromRGB(215, 130, 38) or th.stroke))
+                if m == 0 then
+                    modeBtn.BackgroundColor3, modeBtn.Text, dot.BackgroundColor3 = Color3.fromRGB(58, 64, 82), "OFF", Color3.fromRGB(98, 106, 128)
+                elseif m == 1 then
+                    modeBtn.BackgroundColor3, modeBtn.Text, dot.BackgroundColor3 = Color3.fromRGB(46, 128, 238), "NOTI", Color3.fromRGB(78, 178, 255)
+                else
+                    modeBtn.BackgroundColor3, modeBtn.Text, dot.BackgroundColor3 = Color3.fromRGB(240, 145, 38), "TAG", Color3.fromRGB(255, 188, 68)
+                end
+                if dropBtn then
+                    dropBtn.BackgroundColor3 = th.drawer
+                    dropStroke.Color = open and th.accent or th.stroke
+                    dropArr.Text = open and "▲" or "▼"
+                    dropArr.TextColor3 = open and th.accent or Color3.fromRGB(165, 180, 212)
+                end
+            end
+
+            if hasMulti then
+                dropBtn, dropStroke, dropTxt, dropArr = makeDropPill(row, 59, 52, "0/0")
+                local drawer = makeMultiDrawer(wrap, multiOpts, filterTbl, function(cnt, total)
+                    dropTxt.Text = string.format("%d/%d", cnt, total)
+                    dropTxt.TextColor3 = (cnt == 0) and Color3.fromRGB(220, 110, 115) or Color3.fromRGB(224, 234, 252)
+                end)
+                dropBtn.MouseButton1Click:Connect(function()
+                    open = not open
+                    drawer.Visible = open
+                    styleRow()
+                end)
+            end
+
+            modeBtn.MouseButton1Click:Connect(function()
+                Mode[modeKey] = (Mode[modeKey] + 1) % 3
+                styleRow()
                 Util.saveConfig()
             end)
+            registerTheme(styleRow)
+            styleRow()
         end
 
-        local function makeActionBtn(parentFrame, labelText, initVal, order, onClick)
-            local th = CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]
-            local btn = Instance.new("TextButton", parentFrame)
-            btn.LayoutOrder, btn.BackgroundColor3, btn.AutoButtonColor, btn.Text = order, th.card, false, ""
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
-            local st = Instance.new("UIStroke", btn)
-            st.Thickness, st.Color = 1, th.stroke
-            table.insert(cardFrames, btn); table.insert(cardStrokes, st)
-            local lbl = Instance.new("TextLabel", btn)
-            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -90, 1, 0), UDim2.new(0, 11, 0, 0), 1
-            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(242, 245, 255), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
-            local valLbl = Instance.new("TextLabel", btn)
-            valLbl.Size, valLbl.Position, valLbl.BackgroundColor3, valLbl.Text, valLbl.TextColor3, valLbl.Font, valLbl.TextSize = UDim2.new(0, 72, 0, 22), UDim2.new(1, -80, 0.5, -11), th.accent, initVal, Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9
-            Instance.new("UICorner", valLbl).CornerRadius = UDim.new(0, 6)
-            btn.MouseButton1Click:Connect(function() onClick(btn, valLbl) end)
-            return valLbl
-        end
+        local function makeToggleRow(page, labelText, settingKey, order, onToggle, multiOpts, filterTbl)
+            local wrap, row, rowStroke = makeCardWrapper(page, order)
+            local hasMulti = (multiOpts ~= nil and filterTbl ~= nil)
+            local lbl = Instance.new("TextLabel", row)
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, hasMulti and -122 or -64, 1, 0), UDim2.new(0, 12, 0, 0), 1
+            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(244, 246, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
 
-        makeTriBtn(pageSea, "Hạ Sea Beast / Terrorshark", "Kill", 1)
-        makeTriBtn(pageSea, "Đảo sự kiện & Full Moon", "Island", 2)
-        makeTriBtn(pageSea, "Mốc 2 Triệu / 4 Nghìn", "Milestone", 3)
-        makeTriBtn(pageSea, "Văng game", "Disconnect", 4)
-        makeTriBtn(pageSea, "Reset nhân vật (lý do)", "Reset", 5)
+            -- Công tắc gạt kiểu iOS
+            local track = Instance.new("TextButton", row)
+            track.AnchorPoint, track.Size, track.Position, track.AutoButtonColor, track.Text = Vector2.new(1, 0.5), UDim2.new(0, 38, 0, 20), UDim2.new(1, -10, 0.5, 0), false, ""
+            addCorner(track, 99)
+            local thumb = Instance.new("Frame", track)
+            thumb.AnchorPoint, thumb.Size, thumb.BackgroundColor3, thumb.BorderSizePixel = Vector2.new(0, 0.5), UDim2.new(0, 14, 0, 14), Color3.new(1, 1, 1), 0
+            addCorner(thumb, 99)
 
-        makeTriBtn(pageDungeon, "Qua màn / Xong Dungeon", "DungeonFloor", 1)
-        makeTriBtn(pageDungeon, "Thiếu năng lượng (<10/50)", "DungeonEnergy", 2)
+            local open, dropBtn, dropStroke, dropTxt, dropArr = false, nil, nil, nil, nil
+            local function styleToggle(animate)
+                local th, on = getTheme(), Settings[settingKey] == true
+                row.BackgroundColor3 = th.card
+                rowStroke.Color = open and th.accent or th.stroke
+                local bgCol = on and Color3.fromRGB(40, 190, 112) or Color3.fromRGB(62, 68, 86)
+                local posGoal = on and UDim2.new(0, 21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+                if animate then
+                    tw(track, { BackgroundColor3 = bgCol }, 0.14)
+                    tw(thumb, { Position = posGoal }, 0.14)
+                else
+                    track.BackgroundColor3, thumb.Position = bgCol, posGoal
+                end
+                if dropBtn then
+                    dropBtn.BackgroundColor3 = th.drawer
+                    dropStroke.Color = open and th.accent or th.stroke
+                    dropArr.Text = open and "▲" or "▼"
+                    dropArr.TextColor3 = open and th.accent or Color3.fromRGB(165, 180, 212)
+                end
+            end
 
-        makeTriBtn(pageFruit, "Trái dư / random", "FruitHeld", 1)
-        makeTriBtn(pageFruit, "Trái spawn map", "FruitSpawn", 2)
+            if hasMulti then
+                dropBtn, dropStroke, dropTxt, dropArr = makeDropPill(row, 55, 52, "0/0")
+                local drawer = makeMultiDrawer(wrap, multiOpts, filterTbl, function(cnt, total)
+                    dropTxt.Text = string.format("%d/%d", cnt, total)
+                    dropTxt.TextColor3 = (cnt == 0) and Color3.fromRGB(220, 110, 115) or Color3.fromRGB(224, 234, 252)
+                end)
+                dropBtn.MouseButton1Click:Connect(function()
+                    open = not open
+                    drawer.Visible = open
+                    styleToggle(false)
+                end)
+            end
 
-        local toggleBadges = {}
-        local function makeToggle(p, text, settingKey, order, onToggle)
-            toggleBadges[settingKey] = makeActionBtn(p, text, Settings[settingKey] and "BẬT" or "TẮT", order, function(_, v)
+            track.MouseButton1Click:Connect(function()
                 Settings[settingKey] = not Settings[settingKey]
-                v.Text = Settings[settingKey] and "BẬT" or "TẮT"
-                v.BackgroundColor3 = Settings[settingKey] and Color3.fromRGB(40, 175, 102) or Color3.fromRGB(132, 52, 62)
+                styleToggle(true)
                 if onToggle then onToggle(Settings[settingKey]) end
                 Util.saveConfig()
             end)
+            registerTheme(function() styleToggle(false) end)
+            styleToggle(false)
         end
 
-        makeToggle(pageFruit, "Tự nhặt trái spawn", "autoGrabFruit", 3, function(on) if not on then Util.cleanupGrabState(); State.isGrabbingFruit = false end end)
-        table.insert(accentBadges, makeActionBtn(pageFruit, "Tốc độ bay nhặt", tostring(CFG.GRAB_SPEEDS[Settings.grabSpeedIdx] or 220) .. " st/s", 4, function(_, v)
-            Settings.grabSpeedIdx = (Settings.grabSpeedIdx % #CFG.GRAB_SPEEDS) + 1
-            v.Text = tostring(CFG.GRAB_SPEEDS[Settings.grabSpeedIdx]) .. " st/s"
-            Util.saveConfig()
-        end))
+        local function makeSelectRow(page, labelText, items, getIdx, onSelect, order)
+            local wrap, row, rowStroke = makeCardWrapper(page, order)
+            local lbl = Instance.new("TextLabel", row)
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -134, 1, 0), UDim2.new(0, 12, 0, 0), 1
+            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(244, 246, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
 
-        makeToggle(pageSetting, "Auto Execute Rejoin", "autoExecute", 1, function(on) if on then Util.setupQueueOnTeleport() end end)
-        table.insert(accentBadges, makeActionBtn(pageSetting, "Màu giao diện", (CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]).name, 2, function(_, v)
-            Settings.themeIdx = (Settings.themeIdx % #CFG.THEMES) + 1
-            v.Text = CFG.THEMES[Settings.themeIdx].name
-            if State.applyVisualsRef then State.applyVisualsRef() end
-            Util.saveConfig()
-        end))
-        table.insert(accentBadges, makeActionBtn(pageSetting, "Độ to / nhỏ UI", string.format("%.0f%%", (CFG.SCALES[Settings.scaleIdx] or 1) * 100), 3, function(_, v)
-            Settings.scaleIdx = (Settings.scaleIdx % #CFG.SCALES) + 1
-            v.Text = string.format("%.0f%%", CFG.SCALES[Settings.scaleIdx] * 100)
-            if State.applyVisualsRef then State.applyVisualsRef() end
-            Util.saveConfig()
-        end))
-        table.insert(accentBadges, makeActionBtn(pageSetting, "Link SVV (Copy)", "COPY", 4, function(_, v)
+            local curItem = items[getIdx()] or items[1]
+            local dropBtn, dropStroke, dropTxt, dropArr = makeDropPill(row, 10, 112, curItem.label)
+
+            local drawer = Instance.new("Frame", wrap)
+            drawer.LayoutOrder, drawer.Size, drawer.AutomaticSize, drawer.BackgroundColor3, drawer.BorderSizePixel, drawer.Visible = 2, UDim2.new(1, 0, 0, 0), Enum.AutomaticSize.Y, getTheme().drawer, 0, false
+            addCorner(drawer, 9)
+            local dStroke = addStroke(drawer, 1, getTheme().stroke)
+            local pad = Instance.new("UIPadding", drawer)
+            pad.PaddingTop, pad.PaddingBottom, pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 6), UDim.new(0, 6), UDim.new(0, 8), UDim.new(0, 8)
+            local dl = Instance.new("UIListLayout", drawer)
+            dl.Padding, dl.SortOrder = UDim.new(0, 4), Enum.SortOrder.LayoutOrder
+
+            local open = false
+            local optRefs = {}
+            local function styleSelect()
+                local th, activeIdx = getTheme(), getIdx()
+                row.BackgroundColor3, rowStroke.Color = th.card, open and th.accent or th.stroke
+                dropBtn.BackgroundColor3, dropStroke.Color = th.drawer, open and th.accent or th.stroke
+                dropArr.Text, dropArr.TextColor3 = open and "▲" or "▼", open and th.accent or Color3.fromRGB(165, 180, 212)
+                dropTxt.Text = (items[activeIdx] or items[1]).label
+                drawer.BackgroundColor3, dStroke.Color = th.drawer, th.stroke
+                for _, r in ipairs(optRefs) do
+                    local sel = (r.idx == activeIdx)
+                    r.btn.BackgroundColor3 = th.card
+                    r.btnStroke.Color = sel and th.accent or th.stroke
+                    r.btnStroke.Transparency = sel and 0.2 or 0.75
+                    r.lbl.TextColor3 = sel and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(162, 174, 200)
+                    r.chk.Visible = sel
+                end
+            end
+
+            for i, it in ipairs(items) do
+                local ob = Instance.new("TextButton", drawer)
+                ob.LayoutOrder, ob.Size, ob.BackgroundColor3, ob.AutoButtonColor, ob.Text = i, UDim2.new(1, 0, 0, 26), getTheme().card, false, ""
+                addCorner(ob, 6)
+                local bs = addStroke(ob, 1, getTheme().stroke)
+                local hasSwatch = (it.swatch ~= nil)
+                if hasSwatch then
+                    local sw = Instance.new("Frame", ob)
+                    sw.Size, sw.Position, sw.BackgroundColor3, sw.BorderSizePixel = UDim2.new(0, 12, 0, 12), UDim2.new(0, 8, 0.5, -6), it.swatch, 0
+                    addCorner(sw, 99)
+                end
+                local ol = Instance.new("TextLabel", ob)
+                ol.Size, ol.Position, ol.BackgroundTransparency, ol.Text, ol.Font, ol.TextSize, ol.TextXAlignment = UDim2.new(1, -48, 1, 0), UDim2.new(0, hasSwatch and 26 or 10, 0, 0), 1, it.label, Enum.Font.GothamMedium, 10, Enum.TextXAlignment.Left
+                local chk = Instance.new("TextLabel", ob)
+                chk.AnchorPoint, chk.Size, chk.Position, chk.BackgroundTransparency, chk.Text, chk.TextColor3, chk.Font, chk.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 18, 1, 0), UDim2.new(1, -6, 0.5, 0), 1, "✓", Color3.fromRGB(110, 235, 165), Enum.Font.GothamBlack, 11
+                table.insert(optRefs, { idx = i, btn = ob, btnStroke = bs, lbl = ol, chk = chk })
+                ob.MouseButton1Click:Connect(function()
+                    onSelect(i)
+                    open = false
+                    drawer.Visible = false
+                    styleSelect()
+                    Util.saveConfig()
+                end)
+            end
+
+            dropBtn.MouseButton1Click:Connect(function()
+                open = not open
+                drawer.Visible = open
+                styleSelect()
+            end)
+            registerTheme(styleSelect)
+            styleSelect()
+        end
+
+        local function makeActionRow(page, labelText, btnText, order, onClick)
+            local _, row, rowStroke = makeCardWrapper(page, order)
+            local lbl = Instance.new("TextLabel", row)
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, -92, 1, 0), UDim2.new(0, 12, 0, 0), 1
+            lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(244, 246, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+            local act = Instance.new("TextButton", row)
+            act.AnchorPoint, act.Size, act.Position, act.Text, act.TextColor3, act.Font, act.TextSize = Vector2.new(1, 0.5), UDim2.new(0, 68, 0, 24), UDim2.new(1, -10, 0.5, 0), btnText, Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9
+            addCorner(act, 6)
+            registerTheme(function(th) row.BackgroundColor3, rowStroke.Color, act.BackgroundColor3 = th.card, th.stroke, th.accent end)
+            row.BackgroundColor3, rowStroke.Color, act.BackgroundColor3 = getTheme().card, getTheme().stroke, getTheme().accent
+            act.MouseButton1Click:Connect(function() onClick(act) end)
+        end
+
+        -- DỮ LIỆU DANH SÁCH LỰA CHỌN
+        local islandAlertOpts = {
+            { key = "mirage",      label = "🏝️  Mirage Island" },
+            { key = "kitsune",     label = "🦊  Kitsune Island" },
+            { key = "frozen",      label = "❄️  Frozen Dimension" },
+            { key = "prehistoric", label = "🌋  Prehistoric Island" },
+            { key = "fullmoon",    label = "🌕  Full Moon (4/8)" },
+            { key = "nearmoon",    label = "🌖  Cận Full Moon (3/8)" },
+        }
+        local espIslandOpts = {
+            { key = "mirage",      label = "🏝️  Mirage Island" },
+            { key = "kitsune",     label = "🦊  Kitsune Island" },
+            { key = "frozen",      label = "❄️  Frozen Dimension" },
+            { key = "prehistoric", label = "🌋  Prehistoric Island" },
+        }
+        local killOpts = {
+            { key = "SB", label = "🌊  Sea Beast" },
+            { key = "TS", label = "🦈  Terrorshark" },
+        }
+        local milestoneOpts = {
+            { key = "beli", label = "💰  Mốc 2 Triệu Beli" },
+            { key = "frag", label = "🟣  Mốc 4 Nghìn Fragments" },
+        }
+        local resetOpts = {
+            { key = "anti_kick", label = "🛡️  Anti-Kick / Anti-Rubber" },
+            { key = "max_tiki",  label = "📍  Quá 90km xa Tiki" },
+            { key = "lost_boat", label = "⛵  Mất thuyền (lỗi / >3p)" },
+            { key = "far_boat",  label = "📏  Đi xa thuyền (3k–5km)" },
+            { key = "dungeon",   label = "🏰  Reset trong Dungeon" },
+            { key = "manual",    label = "👤  Chủ tự reset" },
+        }
+        local dungeonOpts = {
+            { key = "floor", label = "🚪  Qua màn (Màn X/Y)" },
+            { key = "clear", label = "✅  Hoàn thành Dungeon" },
+        }
+        local themeItems = {}
+        for _, th in ipairs(CFG.THEMES) do table.insert(themeItems, { label = th.name, swatch = th.accent }) end
+        local scaleItems = {}
+        for _, sc in ipairs(CFG.SCALES) do table.insert(scaleItems, { label = string.format("%.0f%%", sc * 100) }) end
+        local speedItems = {}
+        for _, sp in ipairs(CFG.GRAB_SPEEDS) do table.insert(speedItems, { label = tostring(sp) .. " st/s" }) end
+
+        -- XÂY DỰNG 5 TRANG
+        local pSea = createPage("Sea")
+        addSection(pSea, "Thông báo sự kiện biển", 1)
+        makeTriRow(pSea, "Hạ Sea Beast / Terrorshark", "Kill", 2, killOpts, Settings.killFilter)
+        makeTriRow(pSea, "Đảo sự kiện & Full Moon", "Island", 3, islandAlertOpts, Settings.islandAlertFilter)
+        makeTriRow(pSea, "Mốc Beli / Fragments", "Milestone", 4, milestoneOpts, Settings.milestoneFilter)
+        makeTriRow(pSea, "Reset nhân vật (lý do)", "Reset", 5, resetOpts, Settings.resetAlertFilter)
+        makeTriRow(pSea, "Văng game (Disconnect)", "Disconnect", 6)
+
+        local pDungeon = createPage("Dungeon")
+        addSection(pDungeon, "Trạng thái hiện tại", 1)
+        State.dungeonCardLblRef = addInfoCard(pDungeon, "Tiến độ Dungeon", "Lượt: #0  •  Màn -  •  NL: --  •  Frag: f0", 2)
+        addSection(pDungeon, "Thông báo Dungeon", 3)
+        makeTriRow(pDungeon, "Qua màn / Xong Dungeon", "DungeonFloor", 4, dungeonOpts, Settings.dungeonAlertFilter)
+        makeTriRow(pDungeon, "Thiếu năng lượng (<10/50)", "DungeonEnergy", 5)
+
+        local pFruit = createPage("Fruit")
+        addSection(pFruit, "Thông báo trái ác quỷ", 1)
+        makeTriRow(pFruit, "Trái dư / random trong người", "FruitHeld", 2)
+        makeTriRow(pFruit, "Trái spawn trên bản đồ", "FruitSpawn", 3)
+        addSection(pFruit, "Tự động nhặt trái", 4)
+        makeToggleRow(pFruit, "Tự nhặt trái spawn", "autoGrabFruit", 5, function(on) if not on then Util.cleanupGrabState(); State.isGrabbingFruit = false end end)
+        makeSelectRow(pFruit, "Tốc độ bay nhặt", speedItems, function() return Settings.grabSpeedIdx end, function(idx) Settings.grabSpeedIdx = idx end, 6)
+
+        local pESP = createPage("ESP")
+        addSection(pESP, "Hiển thị ESP trên màn hình", 1)
+        makeToggleRow(pESP, "ESP Đảo sự kiện biển", "espIsland", 2, nil, espIslandOpts, Settings.espIslandFilter)
+        makeToggleRow(pESP, "ESP Thuyền của tôi", "espBoat", 3)
+        makeToggleRow(pESP, "ESP Trái ác quỷ spawn", "espFruit", 4)
+        makeToggleRow(pESP, "ESP Sea Beast / Terrorshark", "espSeaEnemy", 5, nil, killOpts, Settings.espEnemyFilter)
+
+        local pSetting = createPage("Setting")
+        addSection(pSetting, "Bảo vệ & Anti-Kick (giãn x2)", 1)
+        makeToggleRow(pSetting, "Chống giật & Anti-Kick (x2)", "antiRubberReset", 2, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
+        makeToggleRow(pSetting, "Mất thuyền 3p tự Reset", "lostBoatAutoReset", 3, function(on) if not on then State.boatLostAt = nil end end)
+        makeToggleRow(pSetting, "Xa thuyền 3k–5k Reset (24s)", "farBoatAutoReset", 4, function(on) if not on then State.farBoatSince = nil end end)
+        makeToggleRow(pSetting, "Quá 90km Tiki Reset (60s)", "maxTikiAutoReset", 5, function() State.maxTikiSince = nil end)
+        makeToggleRow(pSetting, "Chống Idle Kick (AFK)", "antiAfk", 6)
+        addSection(pSetting, "Giao diện & Hệ thống", 7)
+        makeToggleRow(pSetting, "Auto Execute khi Rejoin", "autoExecute", 8, function(on) if on then Util.setupQueueOnTeleport() end end)
+        makeSelectRow(pSetting, "Màu giao diện", themeItems, function() return Settings.themeIdx end, function(idx) Settings.themeIdx = idx; applyVisuals() end, 9)
+        makeSelectRow(pSetting, "Độ to / nhỏ UI", scaleItems, function() return Settings.scaleIdx end, function(idx) Settings.scaleIdx = idx; applyVisuals() end, 10)
+        makeActionRow(pSetting, "Link Private Server (SVV)", "COPY", 11, function(btn)
             local now = os.clock()
             if (now - State.lastCopyClick) < 2 then return end
             State.lastCopyClick = now
             local ok = Util.copyToClipboard(CFG.PRIVATE_SERVER_LINK)
-            v.Text, v.BackgroundColor3 = ok and "ĐÃ COPY" or "LỖI CLIP", ok and Color3.fromRGB(40, 175, 102) or Color3.fromRGB(185, 65, 55)
+            btn.Text, btn.BackgroundColor3 = ok and "ĐÃ COPY" or "LỖI CLIP", ok and Color3.fromRGB(40, 175, 102) or Color3.fromRGB(185, 65, 55)
             Webhook.send("🔗 Link Private Server", "Link SVV: " .. CFG.PRIVATE_SERVER_LINK .. "\n" .. Util.getStatsText(), 3447003, 1, false, nil, "Link Private Server")
-            task.delay(1.8, function() if State.active and v.Parent then v.Text, v.BackgroundColor3 = "COPY", (CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]).accent end end)
-        end))
-        makeToggle(pageSetting, "Chống giật & Anti-Kick", "antiRubberReset", 5, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
-        makeToggle(pageSetting, "Mất thuyền 3p tự Reset", "lostBoatAutoReset", 6, function(on) if not on then State.boatLostAt = nil end end)
-        makeToggle(pageSetting, "Xa thuyền 3k-5k Reset", "farBoatAutoReset", 7, function(on) if not on then State.farBoatSince = nil end end)
-        makeToggle(pageSetting, "Quá 90km tự Reset", "maxTikiAutoReset", 8, function() State.maxTikiSince = nil end)
-        makeToggle(pageSetting, "Chống Idle Kick (AFK)", "antiAfk", 9)
-        makeToggle(pageSetting, "ESP Thuyền của tôi", "espBoat", 10)
-        makeToggle(pageSetting, "ESP Đảo sự kiện biển", "espIsland", 11)
-        makeToggle(pageSetting, "ESP Trái ác quỷ", "espFruit", 12)
+            task.delay(1.8, function() if State.active and btn.Parent then btn.Text, btn.BackgroundColor3 = "COPY", getTheme().accent end end)
+        end)
 
-        local dividerBot = Instance.new("Frame", menu)
-        dividerBot.Size, dividerBot.Position, dividerBot.BackgroundColor3, dividerBot.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 1, -46), CFG.THEMES[1].stroke, 0
-
-        local footer = Instance.new("Frame", menu)
-        footer.Size, footer.Position, footer.BackgroundTransparency = UDim2.new(1, -24, 0, 32), UDim2.new(0, 12, 1, -40), 1
-
-        local statusLbl = Instance.new("TextLabel", footer)
-        statusLbl.Size, statusLbl.BackgroundTransparency, statusLbl.TextColor3, statusLbl.Font, statusLbl.TextSize, statusLbl.TextXAlignment, statusLbl.TextTruncate = UDim2.new(0.56, -4, 1, 0), 1, Color3.fromRGB(205, 218, 240), Enum.Font.GothamBold, 9, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
-        State.statusLblRef = statusLbl
-
-        local pingBadge = Instance.new("TextLabel", footer)
-        pingBadge.Size, pingBadge.Position, pingBadge.BackgroundColor3, pingBadge.TextColor3, pingBadge.Font, pingBadge.TextSize, pingBadge.Text = UDim2.new(0.12, -4, 0, 24), UDim2.new(0.56, 0, 0.5, -12), Color3.fromRGB(22, 26, 38), Color3.fromRGB(115, 235, 160), Enum.Font.GothamBlack, 9, "--ms"
-        Instance.new("UICorner", pingBadge).CornerRadius = UDim.new(0, 6)
-        State.pingLblRef = pingBadge
-
-        local checkBtn = Instance.new("TextButton", footer)
-        checkBtn.Size, checkBtn.Position, checkBtn.Text, checkBtn.TextColor3, checkBtn.Font, checkBtn.TextSize = UDim2.new(0.17, -4, 0, 26), UDim2.new(0.69, 0, 0.5, -13), "CHECK", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
-        Instance.new("UICorner", checkBtn).CornerRadius = UDim.new(0, 7)
-        table.insert(accentBadges, checkBtn)
-
-        local stopBtn = Instance.new("TextButton", footer)
-        stopBtn.Size, stopBtn.Position, stopBtn.BackgroundColor3, stopBtn.Text, stopBtn.TextColor3, stopBtn.Font, stopBtn.TextSize = UDim2.new(0.13, 0, 0, 26), UDim2.new(0.87, 0, 0.5, -13), Color3.fromRGB(205, 55, 65), "TẮT", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 10
-        Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 7)
-
-        local activeTabName = "Sea"
-        local function applyVisuals()
-            local th = CFG.THEMES[Settings.themeIdx] or CFG.THEMES[1]
-            local sc = CFG.SCALES[Settings.scaleIdx] or 1
-            local onC, offC = Color3.fromRGB(40, 175, 102), Color3.fromRGB(132, 52, 62)
-            menu.BackgroundColor3, menuScale.Scale, logoScale.Scale = th.bg, sc, sc
-            dividerTop.BackgroundColor3, dividerBot.BackgroundColor3, tabBarStroke.Color, pingBadge.BackgroundColor3 = th.stroke, th.stroke, th.stroke, th.card
-            for key, lbl in pairs(toggleBadges) do lbl.BackgroundColor3 = Settings[key] and onC or offC end
-            for _, b in ipairs(cardFrames) do b.BackgroundColor3 = th.card end
-            for _, s in ipairs(cardStrokes) do s.Color = th.stroke end
-            for _, badge in ipairs(accentBadges) do badge.BackgroundColor3 = th.accent end
-            for k, b in pairs(tabBtns) do
-                b.BackgroundColor3 = (k == activeTabName) and th.accent or Color3.fromRGB(22, 26, 38)
-                b.BackgroundTransparency = (k == activeTabName) and 0 or 1
-            end
-            for _, fn in ipairs(triUpdaters) do fn() end
-        end
-        State.applyVisualsRef = applyVisuals
-
+        -- KHỞI TẠO CÁC NÚT TAB SIDEBAR
         local function selectTab(name)
-            activeTabName = name
-            for k, p in pairs(pages) do p.Visible = (k == name) end
+            UI.activeTab = name
+            for k, p in pairs(UI.pages) do p.Visible = (k == name) end
+            local m = UI.tabMeta[name]
+            if m then headTitle.Text, headSub.Text, hintLbl.Text = m.title, m.sub, m.hint end
             applyVisuals()
         end
 
-        for _, t in ipairs({ { "Sea", "Sea Event", 2 }, { "Dungeon", "Dungeon", 83 }, { "Fruit", "Fruit", 164 }, { "Setting", "Setting", 245 } }) do
-            local b = Instance.new("TextButton", tabBar)
-            b.Size, b.Position, b.Text, b.TextColor3, b.Font, b.TextSize = UDim2.new(0, 79, 1, -4), UDim2.new(0, t[3], 0, 2), t[2], Color3.new(1, 1, 1), Enum.Font.GothamBold, 10
-            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-            tabBtns[t[1]] = b
-            b.MouseButton1Click:Connect(function() selectTab(t[1]) end)
+        local navDef = {
+            { "Sea",     "🌊  Sea Event", 1 },
+            { "Dungeon", "🏰  Dungeon",   2 },
+            { "Fruit",   "🍎  Fruit",     3 },
+            { "ESP",     "👁  ESP",       4 },
+            { "Setting", "⚙  Setting",    5 },
+        }
+        for _, t in ipairs(navDef) do
+            local btn = Instance.new("TextButton", navList)
+            btn.LayoutOrder, btn.Size, btn.AutoButtonColor, btn.Text, btn.BorderSizePixel = t[3], UDim2.new(1, 0, 0, 32), false, "", 0
+            addCorner(btn, 8)
+            local st = addStroke(btn, 1, getTheme().stroke)
+            local bar = Instance.new("Frame", btn)
+            bar.AnchorPoint, bar.Size, bar.Position, bar.BorderSizePixel = Vector2.new(0, 0.5), UDim2.new(0, 3, 0, 16), UDim2.new(0, 3, 0.5, 0), 0
+            addCorner(bar, 99)
+            local lbl = Instance.new("TextLabel", btn)
+            lbl.Size, lbl.Position, lbl.BackgroundTransparency, lbl.Text, lbl.Font, lbl.TextSize, lbl.TextXAlignment = UDim2.new(1, -16, 1, 0), UDim2.new(0, 12, 0, 0), 1, t[2], Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left
+            UI.tabItems[t[1]] = { btn = btn, stroke = st, bar = bar, lbl = lbl }
+            btn.MouseButton1Click:Connect(function() selectTab(t[1]) end)
         end
+
         selectTab("Sea")
         Util.updateStatus()
 
-        closeBtn.MouseButton1Click:Connect(function() menu.Visible = false end)
         checkBtn.MouseButton1Click:Connect(function()
             local now = os.clock()
             if (now - State.lastCheckClick) < 1.5 then return end
@@ -1337,8 +1805,8 @@ task.spawn(function()
     Util.updateStatus()
     local startMsg = Util.isInDungeon()
         and "Đã bật chế độ theo dõi Dungeon (bắt màn X/Y, báo reset & hết NL)."
-        or "Đã bật chế độ treo SB/TS (giãn thời gian x2 chống reset nhầm, giới hạn 90km/60s, khóa đảo 2500m)."
-    Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false, nil, Util.isInDungeon() and "Chạy trong Dungeon" or "Script đã chạy")
+        or "Đã bật chế độ treo SB/TS (giao diện Hub mới, Anti-Kick giãn x2, giới hạn 90km/60s, khóa đảo 2500m)."
+    Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false)
 end)
 
 -- Đêm & Trăng + Cập nhật Ping/Status
@@ -1352,10 +1820,10 @@ task.spawn(function()
             if not Util.isInDungeon() then
                 local phase, _, _, isFull, isNearFull = Util.getMoonState()
                 if phase and State.lastMoonAlertPhase ~= phase then
-                    if isFull then
+                    if isFull and Settings.islandAlertFilter.fullmoon then
                         State.lastMoonAlertPhase = phase
                         Webhook.send("🌕 FULL MOON (4/8)!", "Trăng tròn đã lên, tranh thủ làm sự kiện.\n" .. Util.getStatsText(), 16766720, Mode.Island)
-                    elseif isNearFull then
+                    elseif isNearFull and Settings.islandAlertFilter.nearmoon then
                         State.lastMoonAlertPhase = phase
                         Webhook.send("🌖 Cận Full Moon (3/8)!", "Đêm kế tiếp sẽ là Full Moon (4/8).\n" .. Util.getStatsText(), 15844367, Mode.Island)
                     end
@@ -1441,7 +1909,9 @@ local function checkIslandObj(obj)
     local info = CFG.ISLAND_META[key]
     if not State.activeIslands[key] then
         State.activeIslands[key] = { lastSeen = os.clock(), obj = obj }
-        Webhook.send(info.icon .. " Phát hiện " .. info.label .. "!", Util.getStatsText() .. Util.getDistanceText(obj), info.color, Mode.Island)
+        if Settings.islandAlertFilter[key] then
+            Webhook.send(info.icon .. " Phát hiện " .. info.label .. "!", Util.getStatsText() .. Util.getDistanceText(obj), info.color, Mode.Island)
+        end
     else
         State.activeIslands[key].lastSeen, State.activeIslands[key].obj = os.clock(), obj
     end
@@ -1723,24 +2193,38 @@ task.spawn(function()
                         chosenInfo.counted, State.lastKillReport = true, now
                         if chosenInfo.kind == "TS" then
                             State.tsCount = State.tsCount + 1; Util.updateStatus()
-                            Webhook.send(string.format("🦈 Hạ Terrorshark (#%d)", State.tsCount), string.format("➕ **+$%s** | **+f%s**\n%s", Util.formatNum(dBeli), Util.formatNum(dFrag), Util.getStatsText()), 15105570, Mode.Kill)
+                            if Settings.killFilter.TS then
+                                Webhook.send(string.format("🦈 Hạ Terrorshark (#%d)", State.tsCount), string.format("➕ **+$%s** | **+f%s**\n%s", Util.formatNum(dBeli), Util.formatNum(dFrag), Util.getStatsText()), 15105570, Mode.Kill)
+                            end
                         else
                             State.sbCount = State.sbCount + 1; Util.updateStatus()
-                            Webhook.send(string.format("🌊 Hạ Sea Beast (#%d)", State.sbCount), string.format("➕ **+$%s** | **+f%s**\n%s", Util.formatNum(dBeli), Util.formatNum(dFrag), Util.getStatsText()), 3066993, Mode.Kill)
+                            if Settings.killFilter.SB then
+                                Webhook.send(string.format("🌊 Hạ Sea Beast (#%d)", State.sbCount), string.format("➕ **+$%s** | **+f%s**\n%s", Util.formatNum(dBeli), Util.formatNum(dFrag), Util.getStatsText()), 3066993, Mode.Kill)
+                            end
                         end
                     end
                 end
             end
             State.lastBeli, State.lastFrag = curBeli, curFrag
             local bm = math.floor(curBeli / CFG.BELI_STEP)
-            if bm > State.lastBM then State.lastBM = bm; Webhook.send(string.format("💰 Mốc %d Triệu Beli!", bm * 2), Util.getStatsText(), 16766720, Mode.Milestone) end
+            if bm > State.lastBM then
+                State.lastBM = bm
+                if Settings.milestoneFilter.beli then
+                    Webhook.send(string.format("💰 Mốc %d Triệu Beli!", bm * 2), Util.getStatsText(), 16766720, Mode.Milestone)
+                end
+            end
             local fm = math.floor(curFrag / CFG.FRAG_STEP)
-            if fm > State.lastFM then State.lastFM = fm; Webhook.send(string.format("🟣 Mốc %d Nghìn Fragments!", fm * 4), Util.getStatsText(), 10181046, Mode.Milestone) end
+            if fm > State.lastFM then
+                State.lastFM = fm
+                if Settings.milestoneFilter.frag then
+                    Webhook.send(string.format("🟣 Mốc %d Nghìn Fragments!", fm * 4), Util.getStatsText(), 10181046, Mode.Milestone)
+                end
+            end
         end
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN & ANTI-KICK (x2 TIMERS) =====
+-- ===== MODULE: RESET AN TOÀN & ANTI-KICK (GIỮ NGUYÊN NGƯỠNG x2) =====
 local function doSafeReset(kind, detail)
     local now = os.clock()
     if isStillDisconnected(now) then return end
@@ -1768,30 +2252,32 @@ local function bindDeathWatcher(char)
         if Util.isInDungeon() then pcall(Dungeon.scanNow, true) end
         local isSelfReset = (now - State.lastSelfResetAt) <= 8
         local boatAlive = Boat.hasAlive()
-        local reasonText, titleText, colorCode
+        local reasonText, titleText, colorCode, filterKey
         if isSelfReset and State.lastSelfResetKind == "ANTI_KICK" then
-            titleText, colorCode = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15844367
+            titleText, colorCode, filterKey = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15844367, "anti_kick"
             reasonText = "Reset để anti kick" .. (State.lastSelfResetDetail ~= "" and (" (" .. State.lastSelfResetDetail .. ")") or "")
         elseif isSelfReset and State.lastSelfResetKind == "MAX_TIKI" then
-            titleText, colorCode = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570
+            titleText, colorCode, filterKey = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570, "max_tiki"
             reasonText = "Reset do đi quá xa Tiki (>90km) và không có đảo gần (2500m)" .. (State.lastSelfResetDetail ~= "" and (" (" .. State.lastSelfResetDetail .. ")") or "")
         elseif isSelfReset and State.lastSelfResetKind == "LOST_BOAT_TIMEOUT" then
-            titleText, colorCode, reasonText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570, "Reset do mất thuyền (quá 3p chưa reset - script lỗi)"
+            titleText, colorCode, filterKey, reasonText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570, "lost_boat", "Reset do mất thuyền (quá 3p chưa reset - script lỗi)"
         elseif isSelfReset and State.lastSelfResetKind == "FAR_BOAT" then
-            titleText, colorCode = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570
+            titleText, colorCode, filterKey = string.format("🔄 Reset nhân vật (#%d)", State.resetCount), 15105570, "far_boat"
             reasonText = "Reset do đi xa thuyền (3000m - 5000m)" .. (State.lastSelfResetDetail ~= "" and (" (" .. State.lastSelfResetDetail .. ")") or "")
         elseif Util.isInDungeon() then
             local flTxt = Util.getFloorDisplay()
-            titleText, colorCode = "⚠️ Chết / Reset trong Dungeon", 15105570
+            titleText, colorCode, filterKey = "⚠️ Chết / Reset trong Dungeon", 15105570, "dungeon"
             reasonText = (flTxt ~= "-") and ("Reset trong Dungeon (Màn " .. flTxt .. ")") or "Reset trong Dungeon"
         elseif not boatAlive then
-            titleText, reasonText, colorCode = "⚠️ Reset nhân vật!", "Reset do mất thuyền", 15158332
+            titleText, reasonText, colorCode, filterKey = "⚠️ Reset nhân vật!", "Reset do mất thuyền", 15158332, "lost_boat"
         else
-            titleText, reasonText, colorCode = "👤 Reset nhân vật!", "Reset do chủ reset", 3447003
+            titleText, reasonText, colorCode, filterKey = "👤 Reset nhân vật!", "Reset do chủ reset", 3447003, "manual"
         end
         State.lastSelfResetAt, State.lastSelfResetKind, State.lastSelfResetDetail, State.maxTikiSince, State.lastHrpRef = 0, "", "", nil, nil
         Util.clearBoatTracking(); Util.resetRubberTimer(); table.clear(State.posHistory)
-        Webhook.send(titleText, string.format("📌 **Lý do:** %s\n%s", reasonText, Util.getStatsText()), colorCode, Mode.Reset)
+        if Settings.resetAlertFilter[filterKey] ~= false then
+            Webhook.send(titleText, string.format("📌 **Lý do:** %s\n%s", reasonText, Util.getStatsText()), colorCode, Mode.Reset)
+        end
     end))
 end
 if player.Character then task.spawn(bindDeathWatcher, player.Character) end
@@ -1856,7 +2342,7 @@ task.spawn(function()
     end
 end)
 
--- Vòng lặp chống giật + 4 dấu hiệu chống kick (đã nhân đôi giây)
+-- Vòng lặp chống giật + 4 dấu hiệu chống kick (x2)
 task.spawn(function()
     local AR = CFG.ANTI_RUBBER
     local spike = { vel = nil, voidY = nil, air = nil, ping = nil }
@@ -1881,7 +2367,6 @@ task.spawn(function()
             State.lastHrpRef = hrp; clearSpikes(); Util.resetRubberTimer(); table.clear(State.posHistory)
         end
 
-        -- Đếm số sự kiện biển gần (dùng chung cho check trên không & Anti-Rubber)
         local enemyCount = 0
         for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
             local folder = Svc.Workspace:FindFirstChild(folderName)
@@ -1897,7 +2382,6 @@ task.spawn(function()
             end
         end
 
-        -- 1. Vận tốc ảo quá cao (> 600 st/s trong 8.0s, bỏ qua khi đang ngồi thuyền)
         local velMag = hrp.AssemblyLinearVelocity.Magnitude
         if (not hum.SeatPart) and velMag > AR.maxVelSts then
             spike.vel = spike.vel or now
@@ -1908,7 +2392,6 @@ task.spawn(function()
             end
         else spike.vel = nil end
 
-        -- 2. Rơi xuyên map / kẹt sâu dưới biển (Y < -200 trong 9.0s)
         if hrp.Position.Y < AR.voidY then
             spike.voidY = spike.voidY or now
             if (now - spike.voidY) >= AR.voidHold then
@@ -1918,7 +2401,6 @@ task.spawn(function()
             end
         else spike.voidY = nil end
 
-        -- 3. Treo trên không Freefall/PlatformStanding quá 360s (chỉ khi KHÔNG ngồi thuyền & KHÔNG có SB/TS gần)
         local hState = hum:GetState()
         if (not hum.SeatPart) and enemyCount == 0 and (hState == Enum.HumanoidStateType.Freefall or hState == Enum.HumanoidStateType.PlatformStanding) then
             spike.air = spike.air or now
@@ -1929,7 +2411,6 @@ task.spawn(function()
             end
         else spike.air = nil end
 
-        -- 4. Ping quá cao (> 1300ms liên tục 24.0s)
         local pingMs = Util.getPingMs()
         if pingMs > AR.maxPingMs then
             spike.ping = spike.ping or now
@@ -1940,7 +2421,6 @@ task.spawn(function()
             end
         else spike.ping = nil end
 
-        -- 5. Anti-Rubberband đa điểm (scoreThreshold = 8.5, windowSec = 16.0s)
         local hist = State.posHistory
         table.insert(hist, { t = now, p = hrp.Position })
         while #hist > 0 and (now - hist[1].t) > AR.windowSec do table.remove(hist, 1) end
@@ -2004,7 +2484,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ESP =====
+-- ===== MODULE: ESP (ÁP DỤNG BỘ LỌC CHECKBOX) =====
 task.spawn(function()
     local function getESPFolder()
         if State.espFolder and State.espFolder.Parent then return State.espFolder end
@@ -2051,13 +2531,15 @@ task.spawn(function()
             end
             if Settings.espIsland then
                 for key, st in pairs(State.activeIslands) do
-                    local obj = st.obj
-                    if obj and obj.Parent then
-                        local pos = Util.getObjectPos(obj)
-                        if pos then
-                            local meta = CFG.ISLAND_META[key]
-                            updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, Util.studsToMeters((pos - hrp.Position).Magnitude)), Color3.fromRGB(255, 220, 75))
-                            keepSet[obj] = true
+                    if Settings.espIslandFilter[key] then
+                        local obj = st.obj
+                        if obj and obj.Parent then
+                            local pos = Util.getObjectPos(obj)
+                            if pos then
+                                local meta = CFG.ISLAND_META[key]
+                                updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, Util.studsToMeters((pos - hrp.Position).Magnitude)), Color3.fromRGB(255, 220, 75))
+                                keepSet[obj] = true
+                            end
                         end
                     end
                 end
@@ -2069,6 +2551,28 @@ task.spawn(function()
                         if pos then
                             updateESPItem(obj, string.format("🍎 %s [%dm]", obj.Name, Util.studsToMeters((pos - hrp.Position).Magnitude)), Color3.fromRGB(95, 255, 130))
                             keepSet[obj] = true
+                        end
+                    end
+                end
+            end
+            if Settings.espSeaEnemy then
+                for _, folderName in ipairs({ "SeaBeasts", "Enemies" }) do
+                    local folder = Svc.Workspace:FindFirstChild(folderName)
+                    if folder then
+                        for _, m in ipairs(folder:GetChildren()) do
+                            local kind = classifyEnemy(folderName, m)
+                            if kind and Settings.espEnemyFilter[kind] then
+                                local hum = m:FindFirstChildOfClass("Humanoid")
+                                if not hum or hum.Health > 0 then
+                                    local pos = Util.getObjectPos(m)
+                                    if pos then
+                                        local txt = (kind == "TS") and "🦈 Terrorshark" or "🌊 Sea Beast"
+                                        local col = (kind == "TS") and Color3.fromRGB(255, 110, 95) or Color3.fromRGB(70, 215, 255)
+                                        updateESPItem(m, string.format("%s [%dm]", txt, Util.studsToMeters((pos - hrp.Position).Magnitude)), col)
+                                        keepSet[m] = true
+                                    end
+                                end
+                            end
                         end
                     end
                 end
