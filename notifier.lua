@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (SB/TS + Event Island Safe Edition)
--- Gồm: Max Tiki (90km/15s) | Island Safe Lock (không reset khi có đảo) | Decay Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
+-- Usagi Hub - Blox Fruits Notifier (SB/TS + Event Island 2500m Safe Edition)
+-- Gồm: Max Tiki (90km/15s) | Island Safe Lock (bán kính 2500m) | Disconnect Guard | Decay Anti-Rubberband (tuned) | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k/6s) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -21,10 +21,11 @@ local FRAG_STEP = 4000
 local STUDS_PER_METER = 7.3        -- Quy đổi studs sang mét khớp đồng hồ Blox Fruits
 local FAR_BOAT_MIN_METERS = 3000   -- Chỉ reset khi cách thuyền từ 3000m...
 local FAR_BOAT_MAX_METERS = 5000   -- ...đến 5000m (vượt quá coi như còn thuyền cũ ở xa, bỏ qua)
-local FAR_BOAT_HOLD_SEC = 3.0      -- Giữ liên tục trong vùng 3000m-5000m đủ 3s mới reset
+local FAR_BOAT_HOLD_SEC = 6.0      -- Giữ liên tục trong vùng 3000m-5000m đủ 6s mới reset
 local LOST_BOAT_SEC = 60.0         -- Mất thuyền đủ 60s mới tự reset
 local MAX_TIKI_DIST_METERS = 90000 -- Quá 90,000m (90km) khỏi Tiki...
-local MAX_TIKI_HOLD_SEC = 15.0     -- ...liên tục 15s (và không có đảo) thì tự reset
+local MAX_TIKI_HOLD_SEC = 15.0     -- ...liên tục 15s (và không ở gần đảo) thì tự reset
+local ISLAND_LOCK_RADIUS_M = 2500  -- Chỉ khóa reset thuyền / 90km khi ở trong bán kính 2500m quanh đảo
 local DUNGEON_ENERGY_COST = 10     -- Năng lượng Dungeon 50/50, mỗi lần xài 10 (<10 là thiếu)
 local DUNGEON_PLACE_ID = 73902483975735
 
@@ -241,6 +242,8 @@ local State = {
     lastCheckClick = 0,
     lastCopyClick = 0,
     sentDisconnect = false,
+    disconnected = false,
+    disconnectedAt = 0,
 
     dataInitialized = false,
     lastBeli = 0,
@@ -309,16 +312,6 @@ end
 
 local function isInDungeon()
     return State.inDungeonSession or game.PlaceId == DUNGEON_PLACE_ID
-end
-
-local function hasActiveEventIsland()
-    local now = os.clock()
-    for key, st in pairs(State.activeIslands) do
-        if st and (now - st.lastSeen) <= 6 then
-            return true, key
-        end
-    end
-    return false, nil
 end
 
 local function cleanupGrabState()
@@ -440,6 +433,27 @@ local function getObjectPos(obj)
         end
     end)
     return ok and pos or nil
+end
+
+-- Chỉ coi là có đảo sự kiện khi thực sự đứng trong bán kính maxDistMeters quanh đảo
+local function hasActiveEventIsland(maxDistMeters)
+    local now = os.clock()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local limit = maxDistMeters or ISLAND_LOCK_RADIUS_M
+
+    for key, st in pairs(State.activeIslands) do
+        if st and (now - st.lastSeen) <= 6 then
+            if not hrp or not st.obj or not st.obj.Parent then
+                return true, key
+            end
+            local pos = getObjectPos(st.obj)
+            if not pos or studsToMeters((pos - hrp.Position).Magnitude) <= limit then
+                return true, key
+            end
+        end
+    end
+    return false, nil
 end
 
 local function getDistanceText(obj)
@@ -668,7 +682,7 @@ local function attachDraggable(obj, onTap)
     end))
 end
 
--- Helper kiểm tra thuyền của tôi
+-- Helper kiểm tra thuyền của tôi (ưu tiên thuyền gần nhất)
 local function isBoatOwnedByMe(boat)
     if not boat or not boat:IsA("Model") then return false end
     local owner = boat:FindFirstChild("Owner")
@@ -692,9 +706,24 @@ local function findMyBoat()
         if cur then return cur end
     end
     if boats then
-        if State.myBoat and State.myBoat.Parent == boats then return State.myBoat end
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local best, bestDist = nil, math.huge
         for _, b in ipairs(boats:GetChildren()) do
-            if isBoatOwnedByMe(b) then return b end
+            if isBoatOwnedByMe(b) then
+                if hrp then
+                    local p = getObjectPos(b)
+                    local d = p and (p - hrp.Position).Magnitude or math.huge
+                    if d < bestDist then
+                        best, bestDist = b, d
+                    end
+                else
+                    return b
+                end
+            end
+        end
+        if best then return best end
+        if State.myBoat and State.myBoat.Parent == boats and isBoatOwnedByMe(State.myBoat) then
+            return State.myBoat
         end
     end
     return nil
@@ -1217,7 +1246,7 @@ task.spawn(function()
     updateStatus()
     sendWebhook(
         "🟢 Script đã chạy! (" .. HUB_NAME .. ")",
-        "Đã bật chế độ treo SB/TS (giới hạn 90km, khóa reset khi có đảo).\n" .. getStatsText(),
+        "Đã bật chế độ treo SB/TS (giới hạn 90km, khóa đảo 2500m, vá anti-kick & disconnect).\n" .. getStatsText(),
         5763719,
         1
     )
@@ -1520,10 +1549,12 @@ task.spawn(function()
     trackConn(pg.DescendantAdded:Connect(watchTextObject))
 end)
 
--- Văng game
+-- Văng game (tạm dừng vòng lặp reset sau khi kick)
 local function triggerDisconnect(msg)
     if not State.active or State.sentDisconnect then return end
     State.sentDisconnect = true
+    State.disconnected = true
+    State.disconnectedAt = os.clock()
     sendWebhook(
         "🔴 Văng game!",
         "⚠️ " .. tostring(msg or "Mất kết nối") .. "\n" .. getStatsText(),
@@ -1531,6 +1562,26 @@ local function triggerDisconnect(msg)
         Mode.Disconnect,
         true
     )
+end
+
+local function isStillDisconnected(now)
+    if not State.disconnected then return false end
+    if (now - State.disconnectedAt) < 5 then return true end
+    local hasPrompt = false
+    local okPrompt, resPrompt = pcall(function()
+        local pg = CoreGui:FindFirstChild("RobloxPromptGui")
+        local overlay = pg and pg:FindFirstChild("promptOverlay")
+        return overlay and overlay:FindFirstChild("ErrorPrompt") ~= nil
+    end)
+    if okPrompt then hasPrompt = (resPrompt == true) end
+    local okMsg, errMsg = pcall(function() return GuiService:GetErrorMessage() end)
+    if not okPrompt and not okMsg then return true end
+    if not hasPrompt and (not okMsg or not errMsg or errMsg == "") then
+        State.disconnected = false
+        State.sentDisconnect = false
+        return false
+    end
+    return true
 end
 
 trackConn(GuiService.ErrorMessageChanged:Connect(function(msg)
@@ -2055,20 +2106,24 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN (MAX TIKI 90KM/15S + BOAT + DECAY ANTI-RUBBERBAND + KHÓA KHI CÓ ĐẢO) =====
+-- ===== MODULE: RESET AN TOÀN (MAX TIKI 90KM/15S + BOAT + ANTI-RUBBERBAND MỚI + KHÓA ĐẢO 2500M) =====
 local ANTI_RUBBER = {
     sampleInterval = 0.2,
-    windowSec = 10.0,
-    minSamples = 16,
-    clusterRadius = 26,
-    minStepDist = 18,
-    dotThreshold = -0.30,
-    jumpDistMin = 50,
-    jumpSpeedMin = 240,
+    windowSec = 6.0,
+    minSamples = 10,
+    clusterRadius = 22,
+    minStepDist = 14,
+    dotThreshold = -0.25,
+    jumpDistMin = 32,
+    jumpSpeedMin = 150,
+    lagDtThreshold = 0.45,
     enemySafeRadius = 260,
-    scoreThreshold = 24, -- Đủ ~24 điểm lỗi tích lũy thì tự reset
-    decayPerTick = 0.08, -- Hết giật thì trừ từ từ chứ không xóa sạch ngay
-    cooldownSec = 90,
+    scoreThreshold = 8.0,
+    islandScoreThreshold = 18.0,
+    scoreGainJump = 1.2,
+    scoreGainHold = 0.5,
+    decayPerTick = 0.18,
+    cooldownSec = 45,
 }
 
 local function countNearbySeaEnemies(hrp)
@@ -2091,9 +2146,9 @@ local function countNearbySeaEnemies(hrp)
 end
 
 local function doSafeReset(kind, detail)
-    if hasActiveEventIsland() then return end
-
     local now = os.clock()
+    if isStillDisconnected(now) then return end
+    if kind ~= "ANTI_KICK" and hasActiveEventIsland(ISLAND_LOCK_RADIUS_M) then return end
     if (now - State.lastAnyAutoResetAt) < 15 then return end
 
     local char = player.Character
@@ -2122,6 +2177,7 @@ local function bindDeathWatcher(char)
     trackConn(hum.Died:Connect(function()
         if not State.active then return end
         local now = os.clock()
+        if isStillDisconnected(now) then return end
         if (now - State.lastDeathNotifiedAt) < 3 then return end
         State.lastDeathNotifiedAt = now
 
@@ -2138,7 +2194,7 @@ local function bindDeathWatcher(char)
             colorCode = 15844367
         elseif isSelfReset and State.lastSelfResetKind == "MAX_TIKI" then
             titleText = string.format("🔄 Reset nhân vật (#%d)", State.resetCount)
-            reasonText = "Reset do đi quá xa Tiki (>90km) và không có đảo sự kiện"
+            reasonText = "Reset do đi quá xa Tiki (>90km) và không có đảo gần (2500m)"
             if State.lastSelfResetDetail ~= "" then
                 reasonText = reasonText .. " (" .. State.lastSelfResetDetail .. ")"
             end
@@ -2191,14 +2247,14 @@ trackConn(player.CharacterAdded:Connect(function(char)
     task.spawn(bindDeathWatcher, char)
 end))
 
--- Vòng lặp theo dõi Thuyền + Max Tiki (90km liên tục 15s, khóa khi có đảo)
+-- Vòng lặp theo dõi Thuyền + Max Tiki (90km liên tục 15s, khóa trong 2500m quanh đảo)
 task.spawn(function()
     while State.active do
         task.wait(1.0)
         if not State.active then break end
 
         local now = os.clock()
-        if isBusyWithFruit() or hasActiveEventIsland() then
+        if isStillDisconnected(now) or isBusyWithFruit() or hasActiveEventIsland(ISLAND_LOCK_RADIUS_M) then
             resetBoatTimers()
             State.maxTikiSince = nil
             continue
@@ -2231,7 +2287,7 @@ task.spawn(function()
             State.boatLostAt = now
         end
 
-        -- 1. Xa thuyền 3000m - 5000m liên tục 3s
+        -- 1. Xa thuyền 3000m - 5000m liên tục 6s
         local triggered = false
         if Settings.farBoatAutoReset and State.hadBoat then
             local char = player.Character
@@ -2271,8 +2327,8 @@ task.spawn(function()
             doSafeReset("LOST_BOAT_TIMEOUT", "Mất thuyền hơn 60 giây chưa reset")
         end
 
-        -- 3. Chỉ reset khi quá 90km khỏi Tiki liên tục 15s (và không có đảo sự kiện)
-        if not triggered and Settings.stallAutoReset and not hasActiveEventIsland() then
+        -- 3. Chỉ reset khi quá 90km khỏi Tiki liên tục 15s (và không ở trong 2500m quanh đảo)
+        if not triggered and Settings.stallAutoReset and not hasActiveEventIsland(ISLAND_LOCK_RADIUS_M) then
             local tikiM = getTikiDistanceMeters()
             if tikiM and tikiM >= MAX_TIKI_DIST_METERS then
                 if not State.maxTikiSince then
@@ -2292,7 +2348,7 @@ task.spawn(function()
     end
 end)
 
--- Vòng lặp chống giật tích lũy điểm (tạm khóa khi có đảo sự kiện)
+-- Vòng lặp chống giật tích lũy điểm (phân ngưỡng động theo khoảng cách đảo & bắt cả lag/trôi)
 task.spawn(function()
     while State.active do
         task.wait(ANTI_RUBBER.sampleInterval)
@@ -2303,7 +2359,7 @@ task.spawn(function()
         end
 
         local now = os.clock()
-        if (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or isBusyWithFruit() or hasActiveEventIsland() then
+        if isStillDisconnected(now) or (now - State.lastRubberReset) < ANTI_RUBBER.cooldownSec or isBusyWithFruit() then
             resetRubberTimer()
             table.clear(State.posHistory)
             continue
@@ -2332,7 +2388,7 @@ task.spawn(function()
         end
 
         if #hist >= ANTI_RUBBER.minSamples then
-            local totalPath, reversals, bigJumpCount = 0, 0, 0
+            local totalPath, reversals, bigJumpCount, bigJumpReversals = 0, 0, 0, 0
             local prevDir = nil
             local isLatestJump = false
 
@@ -2345,18 +2401,23 @@ task.spawn(function()
                 local dist = delta.Magnitude
                 local dt = math.max(hist[i].t - hist[i - 1].t, 0.05)
                 local speed = dist / dt
+                local reversedNow = false
 
                 if dist >= ANTI_RUBBER.minStepDist then
                     totalPath = totalPath + dist
                     local dir = delta.Unit
                     if prevDir and prevDir:Dot(dir) < ANTI_RUBBER.dotThreshold then
                         reversals = reversals + 1
+                        reversedNow = true
                     end
                     prevDir = dir
                 end
 
-                if dist >= ANTI_RUBBER.jumpDistMin and speed >= ANTI_RUBBER.jumpSpeedMin then
+                local isSnapJump = dist >= ANTI_RUBBER.jumpDistMin
+                    and (speed >= ANTI_RUBBER.jumpSpeedMin or (dt >= ANTI_RUBBER.lagDtThreshold and reversedNow))
+                if isSnapJump then
                     bigJumpCount = bigJumpCount + 1
+                    if reversedNow then bigJumpReversals = bigJumpReversals + 1 end
                     if i == #hist then isLatestJump = true end
                 end
 
@@ -2382,42 +2443,44 @@ task.spawn(function()
             local netDist = (hist[#hist].p - hist[1].p).Magnitude
             local efficiency = totalPath > 0 and (netDist / totalPath) or 1
             local enemyCount = countNearbySeaEnemies(hrp)
+            local nearIsland = hasActiveEventIsland(ISLAND_LOCK_RADIUS_M)
+            local threshold = nearIsland and ANTI_RUBBER.islandScoreThreshold or ANTI_RUBBER.scoreThreshold
 
             local isGlitch = false
             local tag = "giật đa điểm"
             if enemyCount >= 2 then
-                if (bigJumpCount >= 5 and totalPath >= 480) or (reversals >= 9 and efficiency <= 0.30) then
+                if (bigJumpReversals >= 3 and bigJumpCount >= 4) or (reversals >= 6 and efficiency <= 0.35) then
                     isGlitch = true
                     tag = string.format("loạn %d sự kiện biển", enemyCount)
                 end
             else
-                if (#clusters >= 2 and revisitCount >= 5 and bigJumpCount >= 4 and totalPath >= 400 and efficiency <= 0.30)
-                    or (reversals >= 8 and bigJumpCount >= 4 and totalPath >= 420 and efficiency <= 0.25) then
+                if (#clusters >= 2 and revisitCount >= 3 and bigJumpCount >= 3 and totalPath >= 180 and efficiency <= 0.35)
+                    or (bigJumpReversals >= 3 and bigJumpCount >= 4 and totalPath >= 240)
+                    or (reversals >= 5 and bigJumpCount >= 3 and efficiency <= 0.35) then
                     isGlitch = true
                 end
             end
 
             if isGlitch and isLatestJump then
-                State.rubberScore = State.rubberScore + 1.0
+                State.rubberScore = State.rubberScore + ANTI_RUBBER.scoreGainJump
                 if not State.rubberGlitchSince then State.rubberGlitchSince = now end
                 State.rubberLastRawEventAt = now
             elseif isGlitch then
-                State.rubberScore = State.rubberScore + 0.35
+                State.rubberScore = State.rubberScore + ANTI_RUBBER.scoreGainHold
                 if not State.rubberGlitchSince then State.rubberGlitchSince = now end
             else
                 State.rubberScore = math.max(0, State.rubberScore - ANTI_RUBBER.decayPerTick)
                 if State.rubberScore <= 0 then State.rubberGlitchSince = nil end
             end
 
-            if State.rubberScore >= ANTI_RUBBER.scoreThreshold then
+            if State.rubberScore >= threshold then
                 local sc = State.rubberScore
                 resetRubberTimer()
                 State.lastRubberReset = now
-                local detail = string.format(
-                    "%s (điểm %.1f): lặp %d lần, %d cú nhảy, %.0f studs (hiệu suất %.0f%%)",
-                    tag, sc, revisitCount, bigJumpCount, totalPath, efficiency * 100
-                )
-                doSafeReset("ANTI_KICK", detail)
+                doSafeReset("ANTI_KICK", string.format(
+                    "%s (điểm %.1f/%.0f): lặp %d lần, %d cú giật (%d đảo chiều), hiệu suất %.0f%%",
+                    tag, sc, threshold, revisitCount, bigJumpCount, bigJumpReversals, efficiency * 100
+                ))
             end
         end
     end
