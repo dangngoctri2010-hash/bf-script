@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (Modern Hub UI & Multi-Select Dropdown Edition)
--- Sidebar Hub UI | Tag-only Content + Player Name | Multi-Select Checkboxes | Relaxed x2 Anti-Kick | Island Lock 2500m | ESP
+-- Usagi Hub - Blox Fruits Notifier (v2.6 - Island Pos/1500m Noti & Anti-Rubber Fixed)
+-- Sidebar Hub UI | Tag-only Content + Player Name | Multi-Select Checkboxes | Fixed Island Lock (4000m) | Island Noti <=1500m | Fixed Anti-Rubber | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -8,7 +8,7 @@ end
 
 local CFG = {
     HUB_NAME = "Usagi Hub",
-    HUB_VERSION = "v2.5",
+    HUB_VERSION = "v2.6",
     LOGO_IMAGE_ID = "rbxassetid://88063678791667",
     LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg",
     LOGO_FILE = "dnt86210_logo.jpeg",
@@ -21,13 +21,19 @@ local CFG = {
     BELI_STEP = 2000000,
     FRAG_STEP = 4000,
     STUDS_PER_METER = 7.3,
+
     FAR_BOAT_MIN_METERS = 3000,
     FAR_BOAT_MAX_METERS = 5000,
     FAR_BOAT_HOLD_SEC = 24.0,
     LOST_BOAT_SEC = 180.0,
     MAX_TIKI_DIST_METERS = 90000,
     MAX_TIKI_HOLD_SEC = 60.0,
-    ISLAND_LOCK_RADIUS_M = 2500,
+
+    ISLAND_NOTI_MAX_METERS = 1500,        -- Chỉ gửi noti đảo khi cách <= 1500m
+    ISLAND_NOTI_COOLDOWN_SEC = 60.0,      -- Chống gửi lặp nếu đảo flicker khi render
+    ISLAND_LOCK_RADIUS_M = 2500,          -- Khóa reset mất thuyền / xa thuyền / 90km quanh đảo
+    ISLAND_LOCK_RADIUS_ANTI_KICK = 4000,  -- Khóa nâng ngưỡng Anti-Rubber quanh đảo
+
     DUNGEON_ENERGY_COST = 10,
     DUNGEON_PLACE_ID = 73902483975735,
     TIKI_FALLBACK_POS = Vector3.new(-16218, 9, 445),
@@ -62,22 +68,28 @@ local CFG = {
         kitsuneisland = "kitsune", frozendimension = "frozen",
         prehistoricisland = "prehistoric",
     },
+    ISLAND_BAD_WORDS = {
+        "skull", "relic", "bone", "magnet", "egg", "shop", "dealer", "npc", "quest", "boat", "fruit", "stock", "drop",
+    },
+    MAP_SUBFOLDERS = {
+        seaevents = true, events = true, islands = true, eventislands = true,
+    },
     ANTI_RUBBER = {
         sampleInterval = 0.2,
-        windowSec = 16.0,
+        windowSec = 6.0,
         minSamples = 10,
         clusterRadius = 22,
         minStepDist = 14,
-        dotThreshold = -0.25,
+        dotThreshold = -0.55,
         jumpDistMin = 32,
-        jumpSpeedMin = 150,
+        jumpSpeedMin = 260,
         lagDtThreshold = 0.45,
         enemySafeRadius = 400,
-        scoreThreshold = 8.5,
-        islandScoreThreshold = 20.0,
-        scoreGainJump = 1.2,
-        scoreGainHold = 0.5,
-        decayPerTick = 0.25,
+        scoreThreshold = 12.0,
+        islandScoreThreshold = 25.0,
+        scoreGainJump = 0.8,
+        scoreGainHold = 0.4,
+        decayPerTick = 0.35,
         cooldownSec = 180,
         maxVelSts = 600,
         maxVelHold = 8.0,
@@ -143,7 +155,6 @@ local Settings = {
     espIsland = true,
     espFruit = true,
     espSeaEnemy = false,
-    -- Bộ lọc đa chọn cho từng tính năng
     killFilter = { SB = true, TS = true },
     islandAlertFilter = { mirage = true, kitsune = true, frozen = true, prehistoric = true, fullmoon = true, nearmoon = true },
     milestoneFilter = { beli = true, frag = true },
@@ -219,7 +230,7 @@ local State = {
 
     isCurrentlyNight = false, lastMoonAlertPhase = nil,
     notifiedHeldFruits = {}, spawnedFruitCooldown = {}, grabCooldown = {},
-    activeIslands = {}, activeEntities = {},
+    activeIslands = {}, islandNotiCooldown = {}, activeEntities = {},
 
     isGrabbingFruit = false, grabSavedCollide = {},
     grabSavedHum = nil, grabSavedPlatformStand = false, lastGrabbedAt = 0,
@@ -433,16 +444,58 @@ function Util.formatNum(n)
 end
 
 function Util.getObjectPos(obj)
-    if not obj then return nil end
+    if not obj or not obj.Parent then return nil end
     local ok, pos = pcall(function()
-        if obj:IsA("BasePart") then return obj.Position
-        elseif obj:IsA("Model") then return obj:GetPivot().Position
+        if obj:IsA("BasePart") then
+            return obj.Position
+        elseif obj:IsA("Model") then
+            if obj.PrimaryPart then return obj.PrimaryPart.Position end
+            local pv = obj:GetPivot().Position
+            if pv.Magnitude > 5 then return pv end
+            local bp = obj:FindFirstChildWhichIsA("BasePart", true)
+            return bp and bp.Position or nil
         else
             local bp = obj:FindFirstChildWhichIsA("BasePart", true)
             return bp and bp.Position or nil
         end
     end)
-    return ok and pos or nil
+    return (ok and pos) or nil
+end
+
+-- Lấy vị trí đảo chuẩn nhất: ưu tiên _WorldOrigin.Locations, bỏ qua pivot lỗi (0,0,0)
+function Util.getIslandBestPos(st, refPos)
+    if not st or type(st.refs) ~= "table" then return nil, nil end
+    local bestLocPos, bestLocObj, bestLocDist = nil, nil, math.huge
+    local bestMapPos, bestMapObj, bestMapDist = nil, nil, math.huge
+
+    for refObj, src in pairs(st.refs) do
+        if not refObj or not refObj.Parent then
+            st.refs[refObj] = nil
+        else
+            local p = Util.getObjectPos(refObj)
+            if p and p.Magnitude > 5 then
+                local d = refPos and (p - refPos).Magnitude or 0
+                if src == "Locations" then
+                    if d < bestLocDist then
+                        bestLocDist, bestLocPos, bestLocObj = d, p, refObj
+                    end
+                else
+                    if d < bestMapDist then
+                        bestMapDist, bestMapPos, bestMapObj = d, p, refObj
+                    end
+                end
+            end
+        end
+    end
+
+    if bestLocPos then
+        st.obj = bestLocObj
+        return bestLocPos, bestLocObj
+    elseif bestMapPos then
+        st.obj = bestMapObj
+        return bestMapPos, bestMapObj
+    end
+    return nil, nil
 end
 
 function Util.hasActiveEventIsland(maxDistMeters)
@@ -451,13 +504,18 @@ function Util.hasActiveEventIsland(maxDistMeters)
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     local limit = maxDistMeters or CFG.ISLAND_LOCK_RADIUS_M
     for key, st in pairs(State.activeIslands) do
-        if st and (now - st.lastSeen) <= 6 then
-            if not hrp or not st.obj or not st.obj.Parent then return true, key end
-            local pos = Util.getObjectPos(st.obj)
-            if not pos or Util.studsToMeters((pos - hrp.Position).Magnitude) <= limit then return true, key end
+        if st and (now - st.lastSeen) <= 10 then
+            local pos = Util.getIslandBestPos(st, hrp and hrp.Position)
+            if not hrp or not pos then
+                -- Nếu object đảo tồn tại nhưng chưa đọc được tọa độ thì vẫn ưu tiên khóa an toàn
+                if next(st.refs) ~= nil then return true, key, nil end
+            else
+                local distM = Util.studsToMeters((pos - hrp.Position).Magnitude)
+                if distM <= limit then return true, key, distM end
+            end
         end
     end
-    return false, nil
+    return false, nil, nil
 end
 
 function Util.getDistanceText(obj)
@@ -482,14 +540,20 @@ function Util.getTikiDistanceMeters()
         local locs = wo and wo:FindFirstChild("Locations")
         if locs then
             for _, v in ipairs(locs:GetChildren()) do
-                if string.lower(v.Name):find("tiki", 1, true) then foundPos = Util.getObjectPos(v); if foundPos then break end end
+                if string.lower(v.Name):find("tiki", 1, true) then
+                    local p = Util.getObjectPos(v)
+                    if p and p.Magnitude > 5 then foundPos = p; break end
+                end
             end
         end
         if not foundPos then
             local mapF = Svc.Workspace:FindFirstChild("Map")
             if mapF then
                 for _, v in ipairs(mapF:GetChildren()) do
-                    if string.lower(v.Name):find("tiki", 1, true) then foundPos = Util.getObjectPos(v); if foundPos then break end end
+                    if string.lower(v.Name):find("tiki", 1, true) then
+                        local p = Util.getObjectPos(v)
+                        if p and p.Magnitude > 5 then foundPos = p; break end
+                    end
                 end
             end
         end
@@ -674,7 +738,6 @@ function Webhook.send(title, desc, color, modeVal, sync, forceScope, customTag)
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }}
     }
-    -- CHỈ gửi content text (kèm tên user Roblox) khi chế độ = TAG (modeVal == 2)
     if modeVal == 2 then
         local shortNote = customTag or Webhook.buildShortReason(finalTitle, desc)
         if shouldTag then
@@ -1065,11 +1128,11 @@ do
             tabItems = {},
             activeTab = "Sea",
             tabMeta = {
-                Sea     = { title = "Sea Event",  sub = "Cảnh báo sự kiện biển, boss, mốc tài nguyên & reset", hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
-                Dungeon = { title = "Dungeon",    sub = "Theo dõi tiến độ màn X/Y, hoàn thành & năng lượng",   hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
-                Fruit   = { title = "Devil Fruit", sub = "Cảnh báo trái dư, trái spawn & tự động bay nhặt",     hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
-                ESP     = { title = "ESP Visual", sub = "Bấm mũi tên ▼ sau dòng để tick từng mục muốn ESP",     hint = "Mỗi tính năng có bộ lọc riêng để tối ưu FPS trên điện thoại" },
-                Setting = { title = "Cài đặt",    sub = "Anti-Kick giãn x2, giao diện & tự động kết nối lại",   hint = "Ngưỡng Anti-Kick x2: >600 st/s (8s) • Y<-200 (9s) • Air 360s • Ping >1300 (24s)" },
+                Sea     = { title = "Sea Event",   sub = "Noti đảo chỉ gửi khi <=1500m (tránh báo trùng)",         hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                Dungeon = { title = "Dungeon",     sub = "Theo dõi tiến độ màn X/Y, hoàn thành & năng lượng",      hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                Fruit   = { title = "Devil Fruit", sub = "Cảnh báo trái dư, trái spawn & tự động bay nhặt",        hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                ESP     = { title = "ESP Visual",  sub = "Bấm mũi tên ▼ sau dòng để tick từng mục muốn ESP",        hint = "ESP vẫn hiện đảo xa (>1500m) để bạn chạy tới dễ dàng" },
+                Setting = { title = "Cài đặt",     sub = "Anti-Kick đã vá giật đa điểm + khóa đảo 4000m",          hint = "Giật đa điểm: 6s & >=4 đảo chiều • >600 st/s (8s) • Y<-200 (9s) • Air 360s • Ping >1300 (24s)" },
             },
         }
 
@@ -1142,7 +1205,6 @@ do
         if not pcall(function() gui.Parent = parent end) or not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
         State.guiRef = gui
 
-        -- Nút logo nổi
         local logoBtn = Instance.new("ImageButton", gui)
         logoBtn.Name, logoBtn.AnchorPoint, logoBtn.Size, logoBtn.Position = "ToggleLogo", Vector2.new(0.5, 0.5), UDim2.new(0, 46, 0, 46), UDim2.new(0.055, 0, 0.22, 0)
         logoBtn.BackgroundColor3, logoBtn.BorderSizePixel, logoBtn.AutoButtonColor, logoBtn.ZIndex = Color3.fromRGB(16, 18, 28), 0, false, 10
@@ -1155,7 +1217,6 @@ do
         logoFallback.Size, logoFallback.BackgroundTransparency, logoFallback.Text, logoFallback.TextColor3, logoFallback.Font, logoFallback.TextSize, logoFallback.ZIndex = UDim2.new(1, 0, 1, 0), 1, "Usagi\nHub", Color3.new(1, 1, 1), Enum.Font.GothamBlack, 9, 11
         loadLogoInto(logoBtn, logoFallback)
 
-        -- Khung Hub chính (530 x 356)
         local menu = Instance.new("Frame", gui)
         menu.Name, menu.AnchorPoint, menu.Size, menu.Position = "MainMenu", Vector2.new(0.5, 0.5), UDim2.new(0, 530, 0, 356), UDim2.new(0.5, 0, 0.5, 0)
         menu.BackgroundColor3, menu.BorderSizePixel, menu.Visible, menu.ClipsDescendants, menu.ZIndex = getTheme().bg, 0, false, true, 2
@@ -1184,11 +1245,9 @@ do
             end
         end)
 
-        -- SIDEBAR TRÁI (138px)
         local sidebar = Instance.new("Frame", menu)
         sidebar.Size, sidebar.Position, sidebar.BorderSizePixel = UDim2.new(0, 138, 1, 0), UDim2.new(0, 0, 0, 0), 0
         addCorner(sidebar, 14)
-        -- che góc bo bên phải của sidebar
         local sideMask = Instance.new("Frame", sidebar)
         sideMask.Size, sideMask.Position, sideMask.BorderSizePixel = UDim2.new(0, 14, 1, 0), UDim2.new(1, -14, 0, 0), 0
         local sideDiv = Instance.new("Frame", menu)
@@ -1220,7 +1279,6 @@ do
         local navLayout = Instance.new("UIListLayout", navList)
         navLayout.Padding, navLayout.SortOrder = UDim.new(0, 5), Enum.SortOrder.LayoutOrder
 
-        -- Profile mini-card ở đáy sidebar
         local profCard = Instance.new("Frame", sidebar)
         profCard.Size, profCard.Position, profCard.BorderSizePixel = UDim2.new(1, -16, 0, 46), UDim2.new(0, 8, 1, -54), 0
         addCorner(profCard, 9)
@@ -1247,7 +1305,6 @@ do
         sidePingLbl.AnchorPoint, sidePingLbl.Size, sidePingLbl.Position, sidePingLbl.BackgroundTransparency, sidePingLbl.Text, sidePingLbl.TextColor3, sidePingLbl.Font, sidePingLbl.TextSize, sidePingLbl.TextXAlignment = Vector2.new(1, 0), UDim2.new(0, 38, 0, 14), UDim2.new(1, -6, 0, 23), 1, "--ms", Color3.fromRGB(100, 232, 156), Enum.Font.GothamBlack, 8, Enum.TextXAlignment.Right
         State.sidePingLblRef = sidePingLbl
 
-        -- KHU VỰC PHẢI (391px)
         local rightArea = Instance.new("Frame", menu)
         rightArea.Size, rightArea.Position, rightArea.BackgroundTransparency = UDim2.new(1, -139, 1, 0), UDim2.new(0, 139, 0, 0), 1
 
@@ -1272,7 +1329,6 @@ do
         local hintLbl = Instance.new("TextLabel", rightArea)
         hintLbl.Size, hintLbl.Position, hintLbl.BackgroundTransparency, hintLbl.Text, hintLbl.TextColor3, hintLbl.Font, hintLbl.TextSize, hintLbl.TextXAlignment, hintLbl.TextTruncate = UDim2.new(1, -24, 0, 14), UDim2.new(0, 12, 0, 54), 1, "", Color3.fromRGB(122, 138, 174), Enum.Font.GothamMedium, 8, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
 
-        -- FOOTER BAR
         local footLine = Instance.new("Frame", rightArea)
         footLine.Size, footLine.Position, footLine.BorderSizePixel = UDim2.new(1, -24, 0, 1), UDim2.new(0, 12, 1, -44), 0
 
@@ -1315,7 +1371,6 @@ do
         end
         State.applyVisualsRef = applyVisuals
 
-        -- HELPER TẠO TRANG & COMPONENT CARD + ACCORDION DROPDOWN
         local function createPage(name)
             local p = Instance.new("ScrollingFrame", rightArea)
             p.Name, p.Size, p.Position, p.BackgroundTransparency, p.BorderSizePixel = name, UDim2.new(1, -20, 1, -120), UDim2.new(0, 12, 0, 72), 1, 0
@@ -1517,7 +1572,6 @@ do
             lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(1, hasMulti and -122 or -64, 1, 0), UDim2.new(0, 12, 0, 0), 1
             lbl.Text, lbl.TextColor3, lbl.Font, lbl.TextSize, lbl.TextXAlignment, lbl.TextTruncate = labelText, Color3.fromRGB(244, 246, 255), Enum.Font.GothamBold, 10, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
 
-            -- Công tắc gạt kiểu iOS
             local track = Instance.new("TextButton", row)
             track.AnchorPoint, track.Size, track.Position, track.AutoButtonColor, track.Text = Vector2.new(1, 0.5), UDim2.new(0, 38, 0, 20), UDim2.new(1, -10, 0.5, 0), false, ""
             addCorner(track, 99)
@@ -1653,7 +1707,6 @@ do
             act.MouseButton1Click:Connect(function() onClick(act) end)
         end
 
-        -- DỮ LIỆU DANH SÁCH LỰA CHỌN
         local islandAlertOpts = {
             { key = "mirage",      label = "🏝️  Mirage Island" },
             { key = "kitsune",     label = "🦊  Kitsune Island" },
@@ -1695,11 +1748,10 @@ do
         local speedItems = {}
         for _, sp in ipairs(CFG.GRAB_SPEEDS) do table.insert(speedItems, { label = tostring(sp) .. " st/s" }) end
 
-        -- XÂY DỰNG 5 TRANG
         local pSea = createPage("Sea")
         addSection(pSea, "Thông báo sự kiện biển", 1)
         makeTriRow(pSea, "Hạ Sea Beast / Terrorshark", "Kill", 2, killOpts, Settings.killFilter)
-        makeTriRow(pSea, "Đảo sự kiện & Full Moon", "Island", 3, islandAlertOpts, Settings.islandAlertFilter)
+        makeTriRow(pSea, "Đảo sự kiện (<=1500m) & Moon", "Island", 3, islandAlertOpts, Settings.islandAlertFilter)
         makeTriRow(pSea, "Mốc Beli / Fragments", "Milestone", 4, milestoneOpts, Settings.milestoneFilter)
         makeTriRow(pSea, "Reset nhân vật (lý do)", "Reset", 5, resetOpts, Settings.resetAlertFilter)
         makeTriRow(pSea, "Văng game (Disconnect)", "Disconnect", 6)
@@ -1727,8 +1779,8 @@ do
         makeToggleRow(pESP, "ESP Sea Beast / Terrorshark", "espSeaEnemy", 5, nil, killOpts, Settings.espEnemyFilter)
 
         local pSetting = createPage("Setting")
-        addSection(pSetting, "Bảo vệ & Anti-Kick (giãn x2)", 1)
-        makeToggleRow(pSetting, "Chống giật & Anti-Kick (x2)", "antiRubberReset", 2, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
+        addSection(pSetting, "Bảo vệ & Anti-Kick", 1)
+        makeToggleRow(pSetting, "Chống giật & Anti-Kick (đã vá)", "antiRubberReset", 2, function(on) if not on then Util.resetRubberTimer(); table.clear(State.posHistory) end end)
         makeToggleRow(pSetting, "Mất thuyền 3p tự Reset", "lostBoatAutoReset", 3, function(on) if not on then State.boatLostAt = nil end end)
         makeToggleRow(pSetting, "Xa thuyền 3k–5k Reset (24s)", "farBoatAutoReset", 4, function(on) if not on then State.farBoatSince = nil end end)
         makeToggleRow(pSetting, "Quá 90km Tiki Reset (60s)", "maxTikiAutoReset", 5, function() State.maxTikiSince = nil end)
@@ -1747,7 +1799,6 @@ do
             task.delay(1.8, function() if State.active and btn.Parent then btn.Text, btn.BackgroundColor3 = "COPY", getTheme().accent end end)
         end)
 
-        -- KHỞI TẠO CÁC NÚT TAB SIDEBAR
         local function selectTab(name)
             UI.activeTab = name
             for k, p in pairs(UI.pages) do p.Visible = (k == name) end
@@ -1805,8 +1856,8 @@ task.spawn(function()
     Util.updateStatus()
     local startMsg = Util.isInDungeon()
         and "Đã bật chế độ theo dõi Dungeon (bắt màn X/Y, báo reset & hết NL)."
-        or "Đã bật chế độ treo SB/TS (giao diện Hub mới, Anti-Kick giãn x2, giới hạn 90km/60s, khóa đảo 2500m)."
-    Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false)
+        or "Đã bật chế độ treo SB/TS (noti đảo <=1500m, khóa Anti-Kick đảo 4000m, đã vá lỗi giật đa điểm)."
+    Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. " " .. CFG.HUB_VERSION .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false)
 end)
 
 -- Đêm & Trăng + Cập nhật Ping/Status
@@ -1900,42 +1951,99 @@ pcall(function()
     end
 end)
 
--- Đảo sự kiện
-local function checkIslandObj(obj)
-    if not State.active or not obj then return nil end
-    local norm = string.lower(tostring(obj.Name)):gsub("[%s_%-]", "")
-    local key = CFG.ISLAND_ALIAS[norm]
+-- ===== MODULE: ĐẢO SỰ KIỆN (SỬA VỊ TRÍ + NOTI <= 1500m) =====
+local function matchIslandKey(name)
+    local norm = string.lower(tostring(name or "")):gsub("[%s_%-]", "")
+    if norm == "" then return nil end
+    if CFG.ISLAND_ALIAS[norm] then return CFG.ISLAND_ALIAS[norm] end
+    for _, bad in ipairs(CFG.ISLAND_BAD_WORDS) do
+        if norm:find(bad, 1, true) then return nil end
+    end
+    if norm:find("prehistoric", 1, true) then return "prehistoric" end
+    if norm:find("mirageisland", 1, true) or norm:find("mysticisland", 1, true) then return "mirage" end
+    if norm:find("kitsuneisland", 1, true) then return "kitsune" end
+    if norm:find("frozendimension", 1, true) then return "frozen" end
+    return nil
+end
+
+local function checkIslandObj(obj, source)
+    if not State.active or not obj or not obj.Parent then return nil end
+    local key = matchIslandKey(obj.Name)
     if not key then return nil end
-    local info = CFG.ISLAND_META[key]
-    if not State.activeIslands[key] then
-        State.activeIslands[key] = { lastSeen = os.clock(), obj = obj }
-        if Settings.islandAlertFilter[key] then
-            Webhook.send(info.icon .. " Phát hiện " .. info.label .. "!", Util.getStatsText() .. Util.getDistanceText(obj), info.color, Mode.Island)
-        end
+    local now = os.clock()
+    local st = State.activeIslands[key]
+    if not st then
+        st = {
+            lastSeen = now,
+            refs = { [obj] = source or "Map" },
+            obj = obj,
+            notified = false,
+        }
+        State.activeIslands[key] = st
     else
-        State.activeIslands[key].lastSeen, State.activeIslands[key].obj = os.clock(), obj
+        st.lastSeen = now
+        st.refs[obj] = source or st.refs[obj] or "Map"
     end
     return key
 end
 
-local function watchIslandFolder(folder)
+local function tryNotifyIsland(key, st)
+    if not State.active or not st or st.notified then return end
+    if not Settings.islandAlertFilter[key] then return end
+    local now = os.clock()
+    if (now - (State.islandNotiCooldown[key] or -999)) < CFG.ISLAND_NOTI_COOLDOWN_SEC then return end
+
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local pos = Util.getIslandBestPos(st, hrp.Position)
+    if not pos then return end
+
+    local distM = Util.studsToMeters((pos - hrp.Position).Magnitude)
+    if distM > CFG.ISLAND_NOTI_MAX_METERS then return end
+
+    st.notified = true
+    State.islandNotiCooldown[key] = now
+    local info = CFG.ISLAND_META[key]
+    Webhook.send(
+        info.icon .. " Phát hiện " .. info.label .. "!",
+        Util.getStatsText() .. string.format(" • Khoảng cách: **%dm**", distM),
+        info.color,
+        Mode.Island
+    )
+end
+
+local function watchIslandFolder(folder, source)
     if not folder or State.watchedFolders[folder] then return end
     State.watchedFolders[folder] = true
-    for _, v in ipairs(folder:GetChildren()) do checkIslandObj(v) end
-    Util.trackConn(folder.ChildAdded:Connect(checkIslandObj))
+    local function inspectChild(c)
+        if not State.active or not c then return end
+        checkIslandObj(c, source)
+        if source == "Map" and (c:IsA("Folder") or c:IsA("Model")) then
+            local cn = string.lower(c.Name):gsub("[%s_%-]", "")
+            if CFG.MAP_SUBFOLDERS[cn] then
+                watchIslandFolder(c, "Map")
+            end
+        end
+    end
+    for _, v in ipairs(folder:GetChildren()) do inspectChild(v) end
+    Util.trackConn(folder.ChildAdded:Connect(inspectChild))
     Util.trackConn(folder.AncestryChanged:Connect(function(_, p) if not p then State.watchedFolders[folder] = nil end end))
 end
 
 local function bindWorldFolders()
     local wo = Svc.Workspace:FindFirstChild("_WorldOrigin")
     if wo then
-        watchIslandFolder(wo:FindFirstChild("Locations"))
+        watchIslandFolder(wo:FindFirstChild("Locations"), "Locations")
         if not State.watchedFolders[wo] then
             State.watchedFolders[wo] = true
-            Util.trackConn(wo.ChildAdded:Connect(function(c) if c.Name == "Locations" then watchIslandFolder(c) end end))
+            Util.trackConn(wo.ChildAdded:Connect(function(c)
+                if c.Name == "Locations" then watchIslandFolder(c, "Locations") end
+            end))
         end
     end
-    watchIslandFolder(Svc.Workspace:FindFirstChild("Map"))
+    watchIslandFolder(Svc.Workspace:FindFirstChild("Map"), "Map")
 end
 bindWorldFolders()
 
@@ -1946,10 +2054,31 @@ task.spawn(function()
         local now = os.clock()
         local wo = Svc.Workspace:FindFirstChild("_WorldOrigin")
         local locs = wo and wo:FindFirstChild("Locations")
-        if locs then for _, v in ipairs(locs:GetChildren()) do checkIslandObj(v) end end
+        if locs then
+            for _, v in ipairs(locs:GetChildren()) do checkIslandObj(v, "Locations") end
+        end
         local mapF = Svc.Workspace:FindFirstChild("Map")
-        if mapF then for _, v in ipairs(mapF:GetChildren()) do checkIslandObj(v) end end
-        for key, st in pairs(State.activeIslands) do if (now - st.lastSeen) > 6 then State.activeIslands[key] = nil end end
+        if mapF then
+            for _, v in ipairs(mapF:GetChildren()) do
+                checkIslandObj(v, "Map")
+                if v:IsA("Folder") or v:IsA("Model") then
+                    local vn = string.lower(v.Name):gsub("[%s_%-]", "")
+                    if CFG.MAP_SUBFOLDERS[vn] then
+                        for _, sub in ipairs(v:GetChildren()) do checkIslandObj(sub, "Map") end
+                    end
+                end
+            end
+        end
+        for key, st in pairs(State.activeIslands) do
+            for refObj in pairs(st.refs) do
+                if not refObj or not refObj.Parent then st.refs[refObj] = nil end
+            end
+            if (now - st.lastSeen) > 10 or next(st.refs) == nil then
+                State.activeIslands[key] = nil
+            else
+                tryNotifyIsland(key, st)
+            end
+        end
     end
 end)
 
@@ -2147,7 +2276,7 @@ watchEnemyFolder(Svc.Workspace:FindFirstChild("SeaBeasts"), "SeaBeasts")
 watchEnemyFolder(Svc.Workspace:FindFirstChild("Enemies"), "Enemies")
 Util.trackConn(Svc.Workspace.ChildAdded:Connect(function(c)
     if c.Name == "SeaBeasts" or c.Name == "Enemies" then watchEnemyFolder(c, c.Name)
-    elseif c.Name == "Map" then watchIslandFolder(c)
+    elseif c.Name == "Map" then watchIslandFolder(c, "Map")
     elseif c.Name == "_WorldOrigin" then bindWorldFolders() end
 end))
 
@@ -2224,7 +2353,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN & ANTI-KICK (GIỮ NGUYÊN NGƯỠNG x2) =====
+-- ===== MODULE: RESET AN TOÀN & ANTI-KICK (ĐÃ VÁ GIẬT ĐA ĐIỂM) =====
 local function doSafeReset(kind, detail)
     local now = os.clock()
     if isStillDisconnected(now) then return end
@@ -2342,7 +2471,7 @@ task.spawn(function()
     end
 end)
 
--- Vòng lặp chống giật + 4 dấu hiệu chống kick (x2)
+-- Vòng lặp chống giật + 4 dấu hiệu chống kick (đã vá window 6s, bắt buộc >=4 đảo chiều, khóa đảo 4000m)
 task.spawn(function()
     local AR = CFG.ANTI_RUBBER
     local spike = { vel = nil, voidY = nil, air = nil, ping = nil }
@@ -2382,7 +2511,8 @@ task.spawn(function()
             end
         end
 
-        local velMag = hrp.AssemblyLinearVelocity.Magnitude
+        local velMag = 0
+        pcall(function() velMag = hrp.AssemblyLinearVelocity.Magnitude end)
         if (not hum.SeatPart) and velMag > AR.maxVelSts then
             spike.vel = spike.vel or now
             if (now - spike.vel) >= AR.maxVelHold then
@@ -2453,16 +2583,17 @@ task.spawn(function()
             end
             local netDist = (hist[#hist].p - hist[1].p).Magnitude
             local efficiency = totalPath > 0 and (netDist / totalPath) or 1
-            local threshold = Util.hasActiveEventIsland(CFG.ISLAND_LOCK_RADIUS_M) and AR.islandScoreThreshold or AR.scoreThreshold
+            local threshold = Util.hasActiveEventIsland(CFG.ISLAND_LOCK_RADIUS_ANTI_KICK) and AR.islandScoreThreshold or AR.scoreThreshold
             local isGlitch, tag = false, "giật đa điểm"
             if enemyCount >= 2 then
-                if (bigJumpReversals >= 3 and bigJumpCount >= 4) or (reversals >= 6 and efficiency <= 0.35) then
+                if bigJumpReversals >= 5 and bigJumpCount >= 6 and efficiency <= 0.30 then
                     isGlitch, tag = true, string.format("loạn %d sự kiện biển", enemyCount)
                 end
             else
-                if (#clusters >= 2 and revisitCount >= 3 and bigJumpCount >= 3 and totalPath >= 180 and efficiency <= 0.35)
-                    or (bigJumpReversals >= 3 and bigJumpCount >= 4 and totalPath >= 240)
-                    or (reversals >= 5 and bigJumpCount >= 3 and efficiency <= 0.35) then isGlitch = true end
+                if (#clusters >= 2 and revisitCount >= 4 and bigJumpReversals >= 4 and bigJumpCount >= 5 and totalPath >= 220 and efficiency <= 0.30)
+                    or (bigJumpReversals >= 5 and bigJumpCount >= 6 and totalPath >= 280) then
+                    isGlitch = true
+                end
             end
             if isGlitch and isLatestJump then
                 State.rubberScore = State.rubberScore + AR.scoreGainJump
@@ -2484,7 +2615,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: ESP (ÁP DỤNG BỘ LỌC CHECKBOX) =====
+-- ===== MODULE: ESP (SỬA HIỂN THỊ FOLDER ĐẢO + ÁP DỤNG CHECKBOX) =====
 task.spawn(function()
     local function getESPFolder()
         if State.espFolder and State.espFolder.Parent then return State.espFolder end
@@ -2500,6 +2631,8 @@ task.spawn(function()
         local adornee = target
         if target:IsA("Model") then
             adornee = target.PrimaryPart or target:FindFirstChild("VehicleSeat") or target:FindFirstChild("Handle") or target:FindFirstChildWhichIsA("BasePart", true)
+        elseif not target:IsA("BasePart") then
+            adornee = target:FindFirstChildWhichIsA("BasePart", true)
         end
         if not adornee or not adornee:IsA("BasePart") then return end
         local bb = State.espObjects[target]
@@ -2532,14 +2665,11 @@ task.spawn(function()
             if Settings.espIsland then
                 for key, st in pairs(State.activeIslands) do
                     if Settings.espIslandFilter[key] then
-                        local obj = st.obj
-                        if obj and obj.Parent then
-                            local pos = Util.getObjectPos(obj)
-                            if pos then
-                                local meta = CFG.ISLAND_META[key]
-                                updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, Util.studsToMeters((pos - hrp.Position).Magnitude)), Color3.fromRGB(255, 220, 75))
-                                keepSet[obj] = true
-                            end
+                        local pos, obj = Util.getIslandBestPos(st, hrp.Position)
+                        if pos and obj then
+                            local meta = CFG.ISLAND_META[key]
+                            updateESPItem(obj, string.format("%s %s [%dm]", meta.icon, meta.label, Util.studsToMeters((pos - hrp.Position).Magnitude)), Color3.fromRGB(255, 220, 75))
+                            keepSet[obj] = true
                         end
                     end
                 end
