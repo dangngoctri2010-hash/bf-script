@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (SB/TS + Event Island 2500m Safe Edition)
--- Gồm: Max Tiki (90km/15s) | Island Safe Lock (bán kính 2500m) | Disconnect Guard | Decay Anti-Rubberband (tuned) | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k/6s) | Smooth Grab Fruit | Dungeon Fix (50/50, <10) | Sea/Dungeon Split | ESP
+-- Usagi Hub - Blox Fruits Notifier (Full Fixed Edition)
+-- Gồm: Short Phone Tag/Noti | Dungeon Floor Fix (Màn X/Y + Sibling + Attrs) | Max Tiki (90km/15s) | Island Safe Lock (2500m) | Disconnect Guard | Tuned Anti-Rubberband | Anti-AFK | Boat Watch (Lost 60s + Far 3k-5k/6s) | Smooth Grab Fruit | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -41,6 +41,7 @@ local CoreGui = game:GetService("CoreGui")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -90,7 +91,7 @@ local Settings = {
     antiRubberReset = true,
     lostBoatAutoReset = true,
     farBoatAutoReset = true,
-    stallAutoReset = true, -- Dùng cho công tắc "Quá 90km tự Reset" (giữ key cũ để không mất config)
+    maxTikiAutoReset = true,
     antiAfk = true,
     espBoat = true,
     espIsland = true,
@@ -118,7 +119,11 @@ pcall(function()
                 if type(s.antiRubberReset) == "boolean" then Settings.antiRubberReset = s.antiRubberReset end
                 if type(s.lostBoatAutoReset) == "boolean" then Settings.lostBoatAutoReset = s.lostBoatAutoReset end
                 if type(s.farBoatAutoReset) == "boolean" then Settings.farBoatAutoReset = s.farBoatAutoReset end
-                if type(s.stallAutoReset) == "boolean" then Settings.stallAutoReset = s.stallAutoReset end
+                if type(s.maxTikiAutoReset) == "boolean" then
+                    Settings.maxTikiAutoReset = s.maxTikiAutoReset
+                elseif type(s.stallAutoReset) == "boolean" then
+                    Settings.maxTikiAutoReset = s.stallAutoReset
+                end
                 if type(s.antiAfk) == "boolean" then Settings.antiAfk = s.antiAfk end
                 if type(s.espBoat) == "boolean" then Settings.espBoat = s.espBoat end
                 if type(s.espIsland) == "boolean" then Settings.espIsland = s.espIsland end
@@ -184,8 +189,9 @@ local State = {
 
     sbCount = 0,
     tsCount = 0,
-    dungeonCount = 0,
+    dungeonCount = (game.PlaceId == DUNGEON_PLACE_ID) and 1 or 0,
     currentFloor = 0,
+    currentMaxFloor = nil,
     inDungeonSession = (game.PlaceId == DUNGEON_PLACE_ID),
     lastDungeonFloorAt = 0,
     lastDungeonClearAt = 0,
@@ -254,6 +260,9 @@ local State = {
     tikiCachedPos = nil,
     tikiLastScanAt = 0,
 }
+
+-- Forward declaration cho hàm quét màn Dungeon
+local scanDungeonNow = function() end
 
 local function trackConn(conn)
     if conn then table.insert(State.connections, conn) end
@@ -532,8 +541,18 @@ local function getMoonState()
     return phase, fullTxt, shortTxt, (phase == 4), (phase == 3)
 end
 
+local function getFloorDisplay()
+    if State.currentFloor > 0 then
+        if State.currentMaxFloor and State.currentMaxFloor >= State.currentFloor then
+            return string.format("%d/%d", State.currentFloor, State.currentMaxFloor)
+        end
+        return tostring(State.currentFloor)
+    end
+    return "-"
+end
+
 local function getStatsText()
-    local floorText = State.currentFloor > 0 and tostring(State.currentFloor) or "-"
+    local floorText = getFloorDisplay()
     local _, moonText = getMoonState()
     local energyLine = State.lastDungeonEnergyText ~= "" and ("\n⚡ NL Dungeon: **" .. State.lastDungeonEnergyText .. "**") or ""
     if isInDungeon() then
@@ -550,7 +569,7 @@ end
 
 local function updateStatus()
     if not (State.statusLblRef and State.statusLblRef.Parent) then return end
-    local fTxt = State.currentFloor > 0 and ("Màn " .. State.currentFloor) or "Màn -"
+    local fTxt = "Màn " .. getFloorDisplay()
     local eTxt = State.lastDungeonEnergyText ~= "" and (" • NL: " .. State.lastDungeonEnergyText) or ""
     if isInDungeon() then
         State.statusLblRef.Text = string.format(
@@ -566,7 +585,105 @@ local function updateStatus()
     end
 end
 
-local function sendWebhook(title, desc, color, modeVal, sync, forceScope)
+-- Tóm gọn lý do hiện ngay trên thanh thông báo điện thoại
+local function buildShortReason(title, desc)
+    local cleanTitle = tostring(title or ""):gsub("%*%*", "")
+    local cleanDesc = tostring(desc or ""):gsub("%*%*", "")
+    local lower = string.lower(cleanTitle)
+
+    -- 1. Trái ác quỷ (kiểm tra trước đảo để không nhầm Kitsune Fruit với Kitsune Island)
+    local afterColon = cleanTitle:match(":%s*(.+)$")
+    if afterColon then
+        afterColon = afterColon:gsub("^%s+", ""):gsub("%s+$", "")
+        if cleanTitle:find("nhặt trái spawn", 1, true) then
+            return "Nhặt " .. afterColon
+        elseif cleanTitle:find("kịp nhặt trái", 1, true) then
+            return "Hụt " .. afterColon
+        elseif cleanTitle:find("Trái spawn:", 1, true) then
+            return "Spawn " .. afterColon
+        elseif cleanTitle:find("trong người:", 1, true) then
+            return "Có " .. afterColon
+        end
+    end
+
+    -- 2. Đảo sự kiện
+    if lower:find("kitsune island", 1, true) then return "Kitsune"
+    elseif lower:find("mirage island", 1, true) then return "Mirage"
+    elseif lower:find("prehistoric island", 1, true) then return "Prehistoric"
+    elseif lower:find("frozen dimension", 1, true) then return "Frozen"
+    end
+
+    -- 3. Chu kỳ trăng
+    if lower:find("3/8", 1, true) and lower:find("full moon", 1, true) then
+        return "Cận Full Moon 3/8"
+    elseif lower:find("4/8", 1, true) or lower:find("full moon", 1, true) then
+        return "Full Moon 4/8"
+    end
+
+    -- 4. Văng game
+    if cleanTitle:find("Văng game", 1, true) then
+        local firstLine = cleanDesc:match("^([^\n]+)") or ""
+        if firstLine:sub(1, #"⚠️") == "⚠️" then
+            firstLine = firstLine:sub(#"⚠️" + 1)
+        end
+        firstLine = firstLine:gsub("^%s+", ""):gsub("%s+$", "")
+        if string.lower(firstLine):find("security kick", 1, true) then
+            return "Văng: Security kick"
+        elseif firstLine ~= "" and #firstLine <= 45 then
+            return "Văng: " .. firstLine
+        end
+        return "Văng game"
+    end
+
+    -- 5. Reset nhân vật
+    if cleanTitle:find("Reset", 1, true) then
+        if cleanDesc:find("anti kick", 1, true) then return "Reset anti kick"
+        elseif cleanDesc:find(">90km", 1, true) then return "Reset >90km"
+        elseif cleanDesc:find("3000m - 5000m", 1, true) then return "Reset xa thuyền"
+        elseif cleanDesc:find("chưa reset", 1, true) then return "Reset mất thuyền (>1p)"
+        elseif cleanDesc:find("do mất thuyền", 1, true) then return "Reset mất thuyền"
+        elseif cleanDesc:find("chủ reset", 1, true) then return "Chủ reset"
+        elseif cleanDesc:find("trong Dungeon", 1, true) then
+            local fl = cleanDesc:match("Màn%s*([%d/]+)")
+            return fl and ("Reset Dungeon Màn " .. fl) or "Reset Dungeon"
+        end
+        return "Reset nhân vật"
+    end
+
+    -- 6. Dungeon
+    if cleanTitle:find("năng lượng Dungeon", 1, true) then
+        local eTxt = cleanDesc:match("(%d+/%d+)")
+        return eTxt and ("NL Dungeon " .. eTxt) or "Thiếu NL Dungeon"
+    elseif cleanTitle:find("Hoàn thành Dungeon", 1, true) then
+        local n = cleanTitle:match("#(%d+)")
+        return n and ("Xong Dungeon #" .. n) or "Xong Dungeon"
+    elseif cleanTitle:find("Dungeon", 1, true) and cleanTitle:find("Màn", 1, true) then
+        local f = cleanTitle:match("Màn%s*([%d/]+)")
+        return f and ("Dungeon Màn " .. f) or "Dungeon"
+    end
+
+    -- 7. Sea Beast / Terrorshark
+    if lower:find("terrorshark", 1, true) then
+        local n = cleanTitle:match("#(%d+)")
+        return n and ("Hạ TS #" .. n) or "Terrorshark"
+    elseif lower:find("sea beast", 1, true) then
+        local n = cleanTitle:match("#(%d+)")
+        return n and ("Hạ SB #" .. n) or "Sea Beast"
+    end
+
+    -- 8. Mốc Beli / Fragments
+    if cleanTitle:find("Triệu Beli", 1, true) then
+        local n = cleanTitle:match("(%d+)%s+Triệu")
+        return n and ("Mốc " .. n .. "M Beli") or "Mốc Beli"
+    elseif cleanTitle:find("Nghìn Fragments", 1, true) then
+        local n = cleanTitle:match("(%d+)%s+Nghìn")
+        return n and ("Mốc " .. n .. "k Frag") or "Mốc Frag"
+    end
+
+    return cleanTitle:gsub("^%[[^%]]+%]%s*", ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function sendWebhook(title, desc, color, modeVal, sync, forceScope, customTag)
     if not State.active or not req or modeVal == 0 then return end
     local scope = forceScope or getLocationLabel()
     local finalTitle = tostring(title)
@@ -575,6 +692,7 @@ local function sendWebhook(title, desc, color, modeVal, sync, forceScope)
     end
 
     local shouldTag = (modeVal == 2 and ROLE_ID ~= "")
+    local shortNote = customTag or buildShortReason(finalTitle, desc)
     local payload = {
         allowed_mentions = shouldTag and { roles = { ROLE_ID } } or { parse = {} },
         embeds = {{
@@ -585,7 +703,11 @@ local function sendWebhook(title, desc, color, modeVal, sync, forceScope)
             timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }}
     }
-    if shouldTag then payload.content = "<@&" .. ROLE_ID .. ">" end
+    if shouldTag then
+        payload.content = "<@&" .. ROLE_ID .. ">" .. (shortNote ~= "" and (" " .. shortNote) or "")
+    elseif shortNote ~= "" then
+        payload.content = shortNote
+    end
     local function doPost()
         pcall(function()
             req({
@@ -1056,7 +1178,7 @@ pcall(function()
         local ok = copyToClipboard(PRIVATE_SERVER_LINK)
         valLbl.Text = ok and "ĐÃ COPY" or "LỖI CLIP"
         valLbl.BackgroundColor3 = ok and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(185, 65, 55)
-        sendWebhook("🔗 Link Private Server", "Link SVV: " .. PRIVATE_SERVER_LINK .. "\n" .. getStatsText(), 3447003, 1)
+        sendWebhook("🔗 Link Private Server", "Link SVV: " .. PRIVATE_SERVER_LINK .. "\n" .. getStatsText(), 3447003, 1, false, nil, "Link Private Server")
         task.delay(1.8, function()
             if State.active and valLbl.Parent then
                 local th = THEMES[Settings.themeIdx] or THEMES[1]
@@ -1094,10 +1216,10 @@ pcall(function()
         saveConfig()
     end)
 
-    local _, stallValLbl = makeActionBtn(pageSetting, "Quá 90km tự Reset", Settings.stallAutoReset and "BẬT" or "TẮT", 8, function(_, valLbl)
-        Settings.stallAutoReset = not Settings.stallAutoReset
-        valLbl.Text = Settings.stallAutoReset and "BẬT" or "TẮT"
-        valLbl.BackgroundColor3 = Settings.stallAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
+    local _, maxTikiValLbl = makeActionBtn(pageSetting, "Quá 90km tự Reset", Settings.maxTikiAutoReset and "BẬT" or "TẮT", 8, function(_, valLbl)
+        Settings.maxTikiAutoReset = not Settings.maxTikiAutoReset
+        valLbl.Text = Settings.maxTikiAutoReset and "BẬT" or "TẮT"
+        valLbl.BackgroundColor3 = Settings.maxTikiAutoReset and Color3.fromRGB(46, 165, 95) or Color3.fromRGB(130, 52, 60)
         State.maxTikiSince = nil
         saveConfig()
     end)
@@ -1179,7 +1301,7 @@ pcall(function()
         antiRubberValLbl.BackgroundColor3 = Settings.antiRubberReset and onColor or offColor
         lostBoatValLbl.BackgroundColor3 = Settings.lostBoatAutoReset and onColor or offColor
         farBoatValLbl.BackgroundColor3 = Settings.farBoatAutoReset and onColor or offColor
-        stallValLbl.BackgroundColor3 = Settings.stallAutoReset and onColor or offColor
+        maxTikiValLbl.BackgroundColor3 = Settings.maxTikiAutoReset and onColor or offColor
         afkValLbl.BackgroundColor3 = Settings.antiAfk and onColor or offColor
         espBoatValLbl.BackgroundColor3 = Settings.espBoat and onColor or offColor
         espIslandValLbl.BackgroundColor3 = Settings.espIsland and onColor or offColor
@@ -1221,7 +1343,8 @@ pcall(function()
         local now = os.clock()
         if (now - State.lastCheckClick) < 1.5 then return end
         State.lastCheckClick = now
-        sendWebhook("📊 Check thông số (" .. HUB_NAME .. ")", getStatsText(), 65535, 1)
+        if isInDungeon() then pcall(scanDungeonNow, true) end
+        sendWebhook("📊 Check thông số (" .. HUB_NAME .. ")", getStatsText(), 65535, 1, false, nil, "Check thông số")
         checkBtn.Text = "ĐÃ GỬI"
         task.delay(1.2, function()
             if State.active and checkBtn.Parent then checkBtn.Text = "CHECK" end
@@ -1243,12 +1366,22 @@ task.spawn(function()
     State.lastBM = math.floor(State.lastBeli / BELI_STEP)
     State.lastFM = math.floor(State.lastFrag / FRAG_STEP)
     State.dataInitialized = true
+    if isInDungeon() then
+        task.wait(0.8)
+        pcall(scanDungeonNow, true)
+    end
     updateStatus()
+    local startMsg = isInDungeon()
+        and "Đã bật chế độ theo dõi Dungeon (bắt màn X/Y, báo reset & hết NL)."
+        or "Đã bật chế độ treo SB/TS (giới hạn 90km, khóa đảo 2500m, vá anti-kick & disconnect)."
     sendWebhook(
         "🟢 Script đã chạy! (" .. HUB_NAME .. ")",
-        "Đã bật chế độ treo SB/TS (giới hạn 90km, khóa đảo 2500m, vá anti-kick & disconnect).\n" .. getStatsText(),
+        startMsg .. "\n" .. getStatsText(),
         5763719,
-        1
+        1,
+        false,
+        nil,
+        isInDungeon() and "Chạy trong Dungeon" or "Script đã chạy"
     )
 end)
 
@@ -1284,7 +1417,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: DUNGEON TRACKER (50/50, -10 MỖI LẦN + BÁO QUA DUNGEON) =====
+-- ===== MODULE: DUNGEON TRACKER (FIX BẮT MÀN X/Y + TÁCH NHẦM ENERGY/CLEAR + ATTR FALLBACK) =====
 local VI_UPPER_MAP = {
     { "Đ", "đ" },
     { "À", "à" }, { "Á", "á" }, { "Ả", "ả" }, { "Ã", "ã" }, { "Ạ", "ạ" },
@@ -1311,6 +1444,31 @@ local function normalizeVi(raw)
         s = (s:gsub(pair[1], pair[2]))
     end
     return s
+end
+
+local function normalizeForFloor(rawClean)
+    local s = rawClean
+    s = s:gsub("–", " "):gsub("—", " "):gsub("•", " "):gsub("│", " "):gsub("｜", " "):gsub("：", " ")
+    s = s:gsub("màn chơi", "màn"):gsub("màn số", "màn"):gsub("tầng số", "tầng")
+    s = s:gsub("ải số", "ải"):gsub("vòng số", "vòng"):gsub("đợt số", "đợt"):gsub("phòng số", "phòng")
+    s = s:gsub("floor%s*no%.?", "floor"):gsub("stage%s*no%.?", "stage")
+    s = s:gsub("wave%s*no%.?", "wave"):gsub("room%s*no%.?", "room")
+    s = s:gsub("%s+", " ")
+    return s
+end
+
+local function isEffectivelyVisible(obj)
+    local cur = obj
+    for _ = 1, 14 do
+        if not cur or cur == game then break end
+        if cur:IsA("ScreenGui") then
+            return cur.Enabled ~= false
+        elseif cur:IsA("GuiObject") then
+            if cur.Visible == false then return false end
+        end
+        cur = cur.Parent
+    end
+    return true
 end
 
 local function notifyOutOfEnergy(reason, energyVal, maxVal)
@@ -1353,55 +1511,70 @@ local function notifyDungeonCleared(reason)
     )
 end
 
-local function updateDungeonFloor(floorNum)
+local function updateDungeonFloor(floorNum, maxNum)
     floorNum = tonumber(floorNum) or 0
+    maxNum = maxNum and tonumber(maxNum) or nil
     if floorNum < 1 or floorNum > 100 then return end
+    if maxNum and (maxNum < floorNum or maxNum > 200) then maxNum = nil end
+
     local now = os.clock()
-    if floorNum == State.currentFloor and (now - State.lastDungeonFloorAt) < 10 then return end
-
-    if floorNum == 1 and (not State.inDungeonSession or State.currentFloor > 1) then
-        State.dungeonCount = State.dungeonCount + 1
-        State.inDungeonSession = true
-    elseif not State.inDungeonSession then
-        State.dungeonCount = State.dungeonCount + 1
-        State.inDungeonSession = true
+    if floorNum == State.currentFloor then
+        if maxNum ~= nil and maxNum ~= State.currentMaxFloor then
+            State.currentMaxFloor = maxNum
+            updateStatus()
+        end
+        return
     end
 
-    if floorNum ~= State.currentFloor then
-        State.currentFloor = floorNum
-        State.lastDungeonFloorAt = now
-        resetBoatTimers()
-        updateStatus()
-        sendWebhook(
-            string.format("[Dungeon] 🏰 Dungeon #%d • Màn %d", State.dungeonCount, State.currentFloor),
-            getStatsText(),
-            3447003,
-            Mode.DungeonFloor,
-            false,
-            "Dungeon"
-        )
+    if not State.inDungeonSession then
+        State.dungeonCount = State.dungeonCount + 1
+        State.inDungeonSession = true
+    elseif floorNum == 1 and State.currentFloor > 1 and (now - State.lastDungeonFloorAt) > 15 then
+        State.dungeonCount = State.dungeonCount + 1
+    elseif State.dungeonCount == 0 then
+        State.dungeonCount = 1
     end
+
+    State.currentFloor = floorNum
+    State.currentMaxFloor = maxNum
+    State.lastDungeonFloorAt = now
+    resetBoatTimers()
+    updateStatus()
+    sendWebhook(
+        string.format("[Dungeon] 🏰 Dungeon #%d • Màn %s", State.dungeonCount, getFloorDisplay()),
+        getStatsText(),
+        3447003,
+        Mode.DungeonFloor,
+        false,
+        "Dungeon"
+    )
 end
 
-local DUNGEON_FLOOR_PATTERNS = {
-    "floor%s*[:#%-%s]?%s*(%d+)",
-    "stage%s*[:#%-%s]?%s*(%d+)",
-    "wave%s*[:#%-%s]?%s*(%d+)",
-    "room%s*[:#%-%s]?%s*(%d+)",
-    "layer%s*[:#%-%s]?%s*(%d+)",
-    "round%s*[:#%-%s]?%s*(%d+)",
-    "tầng%s*[:#%-%s]?%s*(%d+)",
-    "màn%s*[:#%-%s]?%s*(%d+)",
-    "đợt%s*[:#%-%s]?%s*(%d+)",
-    "vòng%s*[:#%-%s]?%s*(%d+)",
-    "phòng%s*[:#%-%s]?%s*(%d+)",
+local FLOOR_KEYWORDS = {
+    "floor", "stage", "wave", "room", "layer", "round",
+    "tầng", "màn", "ải", "đợt", "vòng", "phòng",
 }
 
-local DUNGEON_CLEAR_PHRASES = {
+local FLOOR_ORDINAL_KEYWORDS = {
+    "floor", "stage", "wave", "room", "layer", "round",
+}
+
+local FLOOR_NAME_BAD = {
+    "energy", "ticket", "hp", "health", "stamina", "exp", "time", "timer",
+    "clock", "fps", "ping", "player", "member", "enemy", "mob", "kill",
+    "boss", "reward", "beli", "frag", "money", "cost", "price", "max",
+    "best", "high", "record", "req", "need", "cooldown", "btn", "button",
+}
+
+local DUNGEON_STRICT_CLEAR_PHRASES = {
     "dungeon cleared", "dungeon complete", "floor cleared", "stage cleared",
     "wave cleared", "room cleared", "raid cleared", "raid complete",
-    "you cleared", "hoàn thành", "qua màn", "vượt ải", "vượt tầng",
-    "next floor", "victory", "chiến thắng",
+    "you cleared", "hoàn thành dungeon", "hoàn thành hầm ngục",
+    "qua màn", "vượt ải", "vượt tầng", "next floor",
+}
+
+local DUNGEON_SOFT_CLEAR_PHRASES = {
+    "victory", "chiến thắng", "hoàn thành",
 }
 
 local DUNGEON_OUT_PHRASES = {
@@ -1414,19 +1587,143 @@ local DUNGEON_OUT_PHRASES = {
 
 local DUNGEON_BLACKLIST = {
     "beli", "$", "fps", "ping", "tiki", "sea beast", "terrorshark",
-    "đêm:", "bounty", "honor", "level", "lv.", "lvl", "cấp ", "máu",
-    "hp:", "exp", "mastery", "giá", "price", "shop", "cooldown",
+    "đêm:", "bounty", "honor", "lv.", "lvl", "mastery", "giá", "price", "shop", "cooldown",
 }
+
+local DUNGEON_ATTR_KEYS = {
+    floor = true, currentfloor = true, dungeonfloor = true,
+    stage = true, currentstage = true, dungeonstage = true,
+    wave = true, currentwave = true, dungeonwave = true,
+    room = true, currentroom = true, dungeonroom = true,
+    layer = true, currentlayer = true,
+    round = true, currentround = true, dungeonround = true,
+}
+
+local function isLeftBoundary(s, idx)
+    if idx <= 1 then return true end
+    return s:sub(idx - 1, idx - 1):match("^[%s%p]$") ~= nil
+end
+
+local function isInvalidFloorSuffix(s, endPos)
+    local tail = s:sub(endPos + 1)
+    if tail == "" then return false end
+    if tail:match("^%s*[%%$]") then return true end
+    local after = tail:match("^%s*([^%s%d%p]+)")
+    if not after then return false end
+    local bad = {
+        s = true, sec = true, secs = true, second = true, seconds = true,
+        min = true, mins = true, minute = true, minutes = true,
+        h = true, hr = true, hrs = true, hour = true, hours = true,
+        m = true, stud = true, studs = true, hp = true, dmg = true,
+        k = true, b = true, beli = true, frag = true, frags = true,
+        fps = true, ping = true, xp = true, exp = true,
+        giây = true, phút = true, giờ = true,
+    }
+    return bad[after] == true
+end
+
+local function isFloorObjName(name)
+    local n = normalizeVi(tostring(name or ""))
+    if n == "" then return false end
+    for _, bad in ipairs(FLOOR_NAME_BAD) do
+        if n:find(bad, 1, true) then return false end
+    end
+    for _, kw in ipairs(FLOOR_KEYWORDS) do
+        if n:find(kw, 1, true) then return true end
+    end
+    return false
+end
+
+local function extractDungeonFloor(obj, rawClean, allowKeyword, allowBare)
+    local s = normalizeForFloor(rawClean)
+    if s == "" then return nil, nil end
+
+    if allowKeyword then
+        -- 1. Từ khóa đứng trước số: "Floor 3", "Floor: 3/15", "Màn - 4", "Stage 2 of 10", "Ải 5"
+        for _, kw in ipairs(FLOOR_KEYWORDS) do
+            local searchFrom = 1
+            while true do
+                local sIdx, eIdx = s:find(kw, searchFrom, true)
+                if not sIdx then break end
+                if isLeftBoundary(s, sIdx) then
+                    local afterKw = s:sub(eIdx + 1)
+                    local nStr, numEnd = afterKw:match("^[%s:#%-%.|]*(%d+)()")
+                    if nStr then
+                        local cur = tonumber(nStr)
+                        if cur and cur >= 1 and cur <= 100 and not isInvalidFloorSuffix(afterKw, numEnd - 1) then
+                            local rest = afterKw:sub(numEnd)
+                            local maxStr = rest:match("^%s*/%s*(%d+)")
+                                or rest:match("^%s*of%s*(%d+)")
+                                or rest:match("^%s*trên%s*(%d+)")
+                            local maxN = maxStr and tonumber(maxStr) or nil
+                            if maxN and (maxN < cur or maxN > 200) then maxN = nil end
+                            return cur, maxN
+                        end
+                    end
+                end
+                searchFrom = eIdx + 1
+            end
+        end
+
+        -- 2. Dạng số thứ tự: "1st Floor", "3rd Wave"
+        for _, kw in ipairs(FLOOR_ORDINAL_KEYWORDS) do
+            local numStr = s:match("(%d+)%s*st%s+" .. kw)
+                or s:match("(%d+)%s*nd%s+" .. kw)
+                or s:match("(%d+)%s*rd%s+" .. kw)
+                or s:match("(%d+)%s*th%s+" .. kw)
+            if numStr then
+                local cur = tonumber(numStr)
+                if cur and cur >= 1 and cur <= 100 then return cur, nil end
+            end
+        end
+    end
+
+    -- 3. Dạng số đứng riêng ("3" hoặc "3/15") khi tên object hoặc label anh em chỉ rõ là màn/tầng
+    if allowBare and obj then
+        local a, b = s:match("^%s*(%d+)%s*/%s*(%d+)%s*$")
+        local solo = (not a) and s:match("^%s*(%d+)%s*$") or nil
+        if a or solo then
+            local cur = tonumber(a or solo)
+            local maxN = b and tonumber(b) or nil
+            if cur and cur >= 1 and cur <= 100 and (not maxN or (maxN >= cur and maxN <= 200)) then
+                if isFloorObjName(obj.Name) then
+                    return cur, maxN
+                end
+                if obj.Parent then
+                    for _, sib in ipairs(obj.Parent:GetChildren()) do
+                        if sib ~= obj and (sib:IsA("TextLabel") or sib:IsA("TextButton")) then
+                            local okS, stxt = pcall(function()
+                                local ct = sib.ContentText
+                                return (ct and ct ~= "") and ct or sib.Text
+                            end)
+                            if okS and type(stxt) == "string" and #stxt <= 24 then
+                                local sc = normalizeForFloor(normalizeVi(stxt)):gsub("[%s:#%-%.|]+", "")
+                                for _, kw in ipairs(FLOOR_KEYWORDS) do
+                                    if sc == kw then
+                                        return cur, maxN
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return nil, nil
+end
 
 local function getObjContextFlags(obj)
     local isDungeonCtx, isBannerCtx, isCombatBar = false, false, false
     local cur = obj
-    for _ = 1, 5 do
+    for _ = 1, 10 do
         if not cur or cur == game then break end
         local n = normalizeVi(cur.Name)
         if n:find("dungeon", 1, true) or n:find("raid", 1, true) or n:find("rift", 1, true)
             or n:find("tower", 1, true) or n:find("trial", 1, true) or n:find("hamnguc", 1, true)
-            or n:find("hầm ngục", 1, true) then isDungeonCtx = true end
+            or n:find("hầm ngục", 1, true) or n:find("floor", 1, true) or n:find("stage", 1, true)
+            or n:find("wave", 1, true) then isDungeonCtx = true end
         if n:find("notif", 1, true) or n:find("toast", 1, true) or n:find("banner", 1, true)
             or n:find("alert", 1, true) or n:find("popup", 1, true) or n:find("announce", 1, true)
             or n:find("message", 1, true) or n:find("warning", 1, true) or n:find("reward", 1, true) then isBannerCtx = true end
@@ -1439,8 +1736,7 @@ end
 
 local function parseDungeonGuiObj(obj)
     if not State.active or not obj or not obj.Parent then return end
-    local okVis, vis = pcall(function() return obj.Visible end)
-    if okVis and not vis then return end
+    if not isEffectivelyVisible(obj) then return end
 
     local okTxt, raw = pcall(function()
         local ct = obj.ContentText
@@ -1462,6 +1758,29 @@ local function parseDungeonGuiObj(obj)
         or clean:find("ticket", 1, true) ~= nil
         or clean:find("vé", 1, true) ~= nil
 
+    local looksBlacklisted = false
+    for _, bad in ipairs(DUNGEON_BLACKLIST) do
+        if clean:find(bad, 1, true) then
+            looksBlacklisted = true
+            break
+        end
+    end
+
+    -- 1. ƯU TIÊN tách & cập nhật số MÀN trước khi xét Clear / Energy (tránh bỏ sót "Floor 3 Cleared!")
+    local matchedFloorNow = false
+    local allowKwFloor = (isInDungeon() or isDungeonCtx or isBannerCtx or hasDungeonWord or #clean <= 40)
+        and (not looksBlacklisted or isInDungeon() or isDungeonCtx or hasDungeonWord)
+    local allowBareFloor = (isInDungeon() or isDungeonCtx) and not isCombatBar and not hasEnergyWord and not looksBlacklisted
+
+    if allowKwFloor or allowBareFloor then
+        local fNum, fMax = extractDungeonFloor(obj, clean, allowKwFloor, allowBareFloor)
+        if fNum then
+            matchedFloorNow = true
+            updateDungeonFloor(fNum, fMax)
+        end
+    end
+
+    -- 2. Hết năng lượng / Hoàn thành Dungeon
     if isDungeonCtx or isBannerCtx or hasDungeonWord or isInDungeon() then
         for _, phrase in ipairs(DUNGEON_OUT_PHRASES) do
             if clean:find(phrase, 1, true) then
@@ -1469,49 +1788,97 @@ local function parseDungeonGuiObj(obj)
                 return
             end
         end
-        for _, phrase in ipairs(DUNGEON_CLEAR_PHRASES) do
+        for _, phrase in ipairs(DUNGEON_STRICT_CLEAR_PHRASES) do
             if clean:find(phrase, 1, true) then
                 notifyDungeonCleared(raw)
                 return
             end
         end
-    end
-
-    if not isCombatBar and (isDungeonCtx or hasDungeonWord or hasEnergyWord or clean:match("^%s*%d+%s*/%s*50%s*$")) then
-        local a, b = clean:match("(%d+)%s*/%s*(%d+)")
-        if a and b then
-            local curN, maxN = tonumber(a), tonumber(b)
-            local isFiftyScale = (maxN == 50)
-            if curN and maxN and maxN >= 1 and maxN <= 500 and (isDungeonCtx or hasEnergyWord or isFiftyScale) then
-                local labelKey = obj:GetFullName()
-                local prev = State.lastDungeonEnergyPrev[labelKey]
-                State.lastDungeonEnergyPrev[labelKey] = curN
-                State.lastDungeonEnergyNum = curN
-                State.lastDungeonEnergyText = string.format("%d/%d", curN, maxN)
-
-                local minNeed = isFiftyScale and DUNGEON_ENERGY_COST or 1
-                if curN < minNeed and (prev == nil or prev >= minNeed) then
-                    notifyOutOfEnergy(raw, curN, maxN)
+        if isInDungeon() and (isBannerCtx or isDungeonCtx or hasDungeonWord) then
+            for _, phrase in ipairs(DUNGEON_SOFT_CLEAR_PHRASES) do
+                if clean:find(phrase, 1, true) then
+                    notifyDungeonCleared(raw)
                     return
                 end
             end
         end
     end
 
-    for _, bad in ipairs(DUNGEON_BLACKLIST) do
-        if clean:find(bad, 1, true) then return end
-    end
+    -- 3. Năng lượng Dungeon (chỉ xét khi KHÔNG phải label Màn/Tầng)
+    if not matchedFloorNow and not isCombatBar and not isFloorObjName(obj.Name) then
+        local skipEnergy = clean:find("player", 1, true) ~= nil
+            or clean:find("member", 1, true) ~= nil
+            or clean:find("enemy", 1, true) ~= nil
+            or clean:find("mob", 1, true) ~= nil
+            or clean:find("kill", 1, true) ~= nil
+            or clean:find("boss", 1, true) ~= nil
+            or clean:find("hp", 1, true) ~= nil
+            or clean:find("stamina", 1, true) ~= nil
+        if not skipEnergy then
+            local a, b = clean:match("(%d+)%s*/%s*(%d+)")
+            if a and b then
+                local curN, maxN = tonumber(a), tonumber(b)
+                local isFiftyScale = (maxN == 50)
+                if curN and maxN and maxN >= 1 and maxN <= 500 and (hasEnergyWord or isFiftyScale) then
+                    local labelKey = obj:GetFullName()
+                    local prev = State.lastDungeonEnergyPrev[labelKey]
+                    State.lastDungeonEnergyPrev[labelKey] = curN
+                    State.lastDungeonEnergyNum = curN
+                    State.lastDungeonEnergyText = string.format("%d/%d", curN, maxN)
 
-    if isDungeonCtx or isBannerCtx or hasDungeonWord or isInDungeon() or #clean <= 32 then
-        for _, pat in ipairs(DUNGEON_FLOOR_PATTERNS) do
-            local n = clean:match(pat)
-            if n then
-                local num = tonumber(n)
-                if num and num >= 1 and num <= 100 then
-                    updateDungeonFloor(num)
-                    return
+                    local minNeed = isFiftyScale and DUNGEON_ENERGY_COST or 1
+                    if curN < minNeed and (prev == nil or prev >= minNeed) then
+                        notifyOutOfEnergy(raw, curN, maxN)
+                        return
+                    end
                 end
             end
+        end
+    end
+end
+
+local function scanDungeonAttributes()
+    if not isInDungeon() then return end
+    for _, root in ipairs({ player, Workspace, ReplicatedStorage }) do
+        pcall(function()
+            local attrs = root:GetAttributes()
+            for k, v in pairs(attrs) do
+                local key = string.lower(tostring(k)):gsub("[%s_%-]", "")
+                if DUNGEON_ATTR_KEYS[key] then
+                    if type(v) == "number" then
+                        updateDungeonFloor(math.floor(v), nil)
+                    elseif type(v) == "string" then
+                        local fNum, fMax = extractDungeonFloor(nil, normalizeVi(v), true, false)
+                        if fNum then updateDungeonFloor(fNum, fMax) end
+                    end
+                end
+            end
+        end)
+        pcall(function()
+            for _, child in ipairs(root:GetChildren()) do
+                if child.Name ~= "Data" and (child:IsA("IntValue") or child:IsA("NumberValue") or child:IsA("StringValue")) then
+                    local key = string.lower(child.Name):gsub("[%s_%-]", "")
+                    if DUNGEON_ATTR_KEYS[key] then
+                        if child:IsA("StringValue") then
+                            local fNum, fMax = extractDungeonFloor(nil, normalizeVi(child.Value), true, false)
+                            if fNum then updateDungeonFloor(fNum, fMax) end
+                        else
+                            updateDungeonFloor(math.floor(tonumber(child.Value) or 0), nil)
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end
+
+scanDungeonNow = function(force)
+    if not State.active then return end
+    if not force and not isInDungeon() then return end
+    scanDungeonAttributes()
+    for obj in pairs(State.textConns) do
+        if obj and obj.Parent then
+            pcall(parseDungeonGuiObj, obj)
         end
     end
 end
@@ -1547,6 +1914,18 @@ task.spawn(function()
     if not pg or not State.active then return end
     for _, v in ipairs(pg:GetDescendants()) do watchTextObject(v) end
     trackConn(pg.DescendantAdded:Connect(watchTextObject))
+    if isInDungeon() then pcall(scanDungeonNow, true) end
+end)
+
+-- Quét định kỳ màn Dungeon khi ở trong Dungeon (bắt cả trường hợp frame cha bật Visible sau)
+task.spawn(function()
+    while State.active do
+        task.wait(1.5)
+        if not State.active then break end
+        if isInDungeon() then
+            pcall(scanDungeonNow, false)
+        end
+    end
 end)
 
 -- Văng game (tạm dừng vòng lặp reset sau khi kick)
@@ -2106,7 +2485,7 @@ task.spawn(function()
     end
 end)
 
--- ===== MODULE: RESET AN TOÀN (MAX TIKI 90KM/15S + BOAT + ANTI-RUBBERBAND MỚI + KHÓA ĐẢO 2500M) =====
+-- ===== MODULE: RESET AN TOÀN (MAX TIKI 90KM/15S + BOAT + ANTI-RUBBERBAND + KHÓA ĐẢO 2500M) =====
 local ANTI_RUBBER = {
     sampleInterval = 0.2,
     windowSec = 6.0,
@@ -2181,6 +2560,8 @@ local function bindDeathWatcher(char)
         if (now - State.lastDeathNotifiedAt) < 3 then return end
         State.lastDeathNotifiedAt = now
 
+        if isInDungeon() then pcall(scanDungeonNow, true) end
+
         local isSelfReset = (now - State.lastSelfResetAt) <= 8
         local boatAlive = hasAliveBoat()
         local reasonText, titleText, colorCode
@@ -2212,7 +2593,8 @@ local function bindDeathWatcher(char)
             colorCode = 15105570
         elseif isInDungeon() then
             titleText = "⚠️ Chết / Reset trong Dungeon"
-            reasonText = "Reset trong Dungeon"
+            local flTxt = getFloorDisplay()
+            reasonText = (flTxt ~= "-") and ("Reset trong Dungeon (Màn " .. flTxt .. ")") or "Reset trong Dungeon"
             colorCode = 15105570
         elseif not boatAlive then
             titleText = "⚠️ Reset nhân vật!"
@@ -2265,6 +2647,8 @@ task.spawn(function()
         if isInDungeon() then
             if found or (game.PlaceId ~= DUNGEON_PLACE_ID and State.lastDungeonFloorAt > 0 and (now - State.lastDungeonFloorAt) > 180) then
                 State.inDungeonSession = false
+                State.currentFloor = 0
+                State.currentMaxFloor = nil
             else
                 resetBoatTimers()
                 State.maxTikiSince = nil
@@ -2328,7 +2712,7 @@ task.spawn(function()
         end
 
         -- 3. Chỉ reset khi quá 90km khỏi Tiki liên tục 15s (và không ở trong 2500m quanh đảo)
-        if not triggered and Settings.stallAutoReset and not hasActiveEventIsland(ISLAND_LOCK_RADIUS_M) then
+        if not triggered and Settings.maxTikiAutoReset and not hasActiveEventIsland(ISLAND_LOCK_RADIUS_M) then
             local tikiM = getTikiDistanceMeters()
             if tikiM and tikiM >= MAX_TIKI_DIST_METERS then
                 if not State.maxTikiSince then
