@@ -1,5 +1,5 @@
--- Usagi Hub - Blox Fruits Notifier (v2.6 - Island Pos/1500m Noti & Anti-Rubber Fixed)
--- Sidebar Hub UI | Tag-only Content + Player Name | Multi-Select Checkboxes | Fixed Island Lock (4000m) | Island Noti <=1500m | Fixed Anti-Rubber | ESP
+-- Usagi Hub - Blox Fruits Notifier (v2.7 - 5 Islands: Skyward/Demonic/Crystal/Burning/Dragonic)
+-- Sidebar Hub UI | Tag-only Content + Player Name | Multi-Select Checkboxes | Fixed Island Lock (4000m) | Island Noti <=1500m (CAPSLOCK) / >1500m (Normal) | Fixed Anti-Rubber | ESP
 local env = (getgenv and getgenv()) or _G
 if env.BF_Notifier_Cleanup then
     pcall(env.BF_Notifier_Cleanup)
@@ -8,7 +8,7 @@ end
 
 local CFG = {
     HUB_NAME = "Usagi Hub",
-    HUB_VERSION = "v2.6",
+    HUB_VERSION = "v2.7",
     LOGO_IMAGE_ID = "rbxassetid://88063678791667",
     LOGO_URL = "https://raw.githubusercontent.com/dangngoctri2010-hash/bf-script/refs/heads/main/dnt86210_logo.jpeg",
     LOGO_FILE = "dnt86210_logo.jpeg",
@@ -29,7 +29,7 @@ local CFG = {
     MAX_TIKI_DIST_METERS = 90000,
     MAX_TIKI_HOLD_SEC = 60.0,
 
-    ISLAND_NOTI_MAX_METERS = 1500,        -- Chỉ gửi noti đảo khi cách <= 1500m
+    ISLAND_NOTI_MAX_METERS = 1500,        -- Trong bán kính <= 1500m gửi CAPSLOCK; xa hơn > 1500m gửi chữ thường
     ISLAND_NOTI_COOLDOWN_SEC = 60.0,      -- Chống gửi lặp nếu đảo flicker khi render
     ISLAND_LOCK_RADIUS_M = 2500,          -- Khóa reset mất thuyền / xa thuyền / 90km quanh đảo
     ISLAND_LOCK_RADIUS_ANTI_KICK = 4000,  -- Khóa nâng ngưỡng Anti-Rubber quanh đảo
@@ -58,18 +58,21 @@ local CFG = {
         ["9709149680"] = 5, ["9709150086"] = 6, ["9709150401"] = 7, ["9709143733"] = 8,
     },
     ISLAND_META = {
-        mirage      = { icon = "🏝️", label = "Mirage Island",      color = 3447003 },
-        kitsune     = { icon = "🦊", label = "Kitsune Island",     color = 10181046 },
-        frozen      = { icon = "❄️", label = "Frozen Dimension",   color = 5793266 },
-        prehistoric = { icon = "🌋", label = "Prehistoric Island", color = 15105570 },
+        skyward  = { icon = "☁️", label = "Skyward",  color = 3447003 },
+        demonic  = { icon = "😈", label = "Demonic",  color = 15158332 },
+        crystal  = { icon = "💎", label = "Crystal",  color = 5793266 },
+        burning  = { icon = "🔥", label = "Burning",  color = 15105570 },
+        dragonic = { icon = "🐉", label = "Dragonic", color = 10181046 },
     },
     ISLAND_ALIAS = {
-        mirageisland = "mirage", mysticisland = "mirage",
-        kitsuneisland = "kitsune", frozendimension = "frozen",
-        prehistoricisland = "prehistoric",
+        skyward = "skyward", skywardisland = "skyward",
+        demonic = "demonic", demonicisland = "demonic",
+        crystal = "crystal", crystalisland = "crystal",
+        burning = "burning", burningisland = "burning",
+        dragonic = "dragonic", dragonicisland = "dragonic",
     },
     ISLAND_BAD_WORDS = {
-        "skull", "relic", "bone", "magnet", "egg", "shop", "dealer", "npc", "quest", "boat", "fruit", "stock", "drop",
+        "skull", "relic", "bone", "magnet", "egg", "shop", "dealer", "npc", "quest", "boat", "fruit", "stock", "drop", "entrance",
     },
     MAP_SUBFOLDERS = {
         seaevents = true, events = true, islands = true, eventislands = true,
@@ -156,11 +159,11 @@ local Settings = {
     espFruit = true,
     espSeaEnemy = false,
     killFilter = { SB = true, TS = true },
-    islandAlertFilter = { mirage = true, kitsune = true, frozen = true, prehistoric = true, fullmoon = true, nearmoon = true },
+    islandAlertFilter = { skyward = true, demonic = true, crystal = true, burning = true, dragonic = true, fullmoon = true, nearmoon = true },
     milestoneFilter = { beli = true, frag = true },
     resetAlertFilter = { anti_kick = true, max_tiki = true, lost_boat = true, far_boat = true, dungeon = true, manual = true },
     dungeonAlertFilter = { floor = true, clear = true },
-    espIslandFilter = { mirage = true, kitsune = true, frozen = true, prehistoric = true },
+    espIslandFilter = { skyward = true, demonic = true, crystal = true, burning = true, dragonic = true },
     espEnemyFilter = { SB = true, TS = true },
 }
 
@@ -507,7 +510,6 @@ function Util.hasActiveEventIsland(maxDistMeters)
         if st and (now - st.lastSeen) <= 10 then
             local pos = Util.getIslandBestPos(st, hrp and hrp.Position)
             if not hrp or not pos then
-                -- Nếu object đảo tồn tại nhưng chưa đọc được tọa độ thì vẫn ưu tiên khóa an toàn
                 if next(st.refs) ~= nil then return true, key, nil end
             else
                 local distM = Util.studsToMeters((pos - hrp.Position).Magnitude)
@@ -658,10 +660,11 @@ function Webhook.buildShortReason(title, desc)
         elseif cleanTitle:find("trong người:", 1, true) then return u .. " có trái " .. fruitName end
     end
 
-    if lower:find("kitsune island", 1, true) then return u .. " phát hiện Kitsune Island"
-    elseif lower:find("mirage island", 1, true) then return u .. " phát hiện Mirage Island"
-    elseif lower:find("prehistoric island", 1, true) then return u .. " phát hiện Prehistoric Island"
-    elseif lower:find("frozen dimension", 1, true) then return u .. " phát hiện Frozen Dimension" end
+    if lower:find("skyward", 1, true) then return u .. " phát hiện đảo Skyward"
+    elseif lower:find("demonic", 1, true) then return u .. " phát hiện đảo Demonic"
+    elseif lower:find("crystal", 1, true) then return u .. " phát hiện đảo Crystal"
+    elseif lower:find("burning", 1, true) then return u .. " phát hiện đảo Burning"
+    elseif lower:find("dragonic", 1, true) then return u .. " phát hiện đảo Dragonic" end
 
     if lower:find("3/8", 1, true) and lower:find("full moon", 1, true) then return u .. " sắp Full Moon (3/8)"
     elseif lower:find("4/8", 1, true) or lower:find("full moon", 1, true) then return u .. " đang có Full Moon (4/8)" end
@@ -1128,7 +1131,7 @@ do
             tabItems = {},
             activeTab = "Sea",
             tabMeta = {
-                Sea     = { title = "Sea Event",   sub = "Noti đảo chỉ gửi khi <=1500m (tránh báo trùng)",         hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
+                Sea     = { title = "Sea Event",   sub = "<=1500m: CAPSLOCK • >1500m: chữ thường (5 đảo)",       hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
                 Dungeon = { title = "Dungeon",     sub = "Theo dõi tiến độ màn X/Y, hoàn thành & năng lượng",      hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
                 Fruit   = { title = "Devil Fruit", sub = "Cảnh báo trái dư, trái spawn & tự động bay nhặt",        hint = "OFF → NOTI (chỉ Embed gọn) → TAG (@Role + tên user Roblox)" },
                 ESP     = { title = "ESP Visual",  sub = "Bấm mũi tên ▼ sau dòng để tick từng mục muốn ESP",        hint = "ESP vẫn hiện đảo xa (>1500m) để bạn chạy tới dễ dàng" },
@@ -1708,18 +1711,20 @@ do
         end
 
         local islandAlertOpts = {
-            { key = "mirage",      label = "🏝️  Mirage Island" },
-            { key = "kitsune",     label = "🦊  Kitsune Island" },
-            { key = "frozen",      label = "❄️  Frozen Dimension" },
-            { key = "prehistoric", label = "🌋  Prehistoric Island" },
-            { key = "fullmoon",    label = "🌕  Full Moon (4/8)" },
-            { key = "nearmoon",    label = "🌖  Cận Full Moon (3/8)" },
+            { key = "skyward",  label = "☁️  Skyward" },
+            { key = "demonic",  label = "😈  Demonic" },
+            { key = "crystal",  label = "💎  Crystal" },
+            { key = "burning",  label = "🔥  Burning" },
+            { key = "dragonic", label = "🐉  Dragonic" },
+            { key = "fullmoon", label = "🌕  Full Moon (4/8)" },
+            { key = "nearmoon", label = "🌖  Cận Full Moon (3/8)" },
         }
         local espIslandOpts = {
-            { key = "mirage",      label = "🏝️  Mirage Island" },
-            { key = "kitsune",     label = "🦊  Kitsune Island" },
-            { key = "frozen",      label = "❄️  Frozen Dimension" },
-            { key = "prehistoric", label = "🌋  Prehistoric Island" },
+            { key = "skyward",  label = "☁️  Skyward" },
+            { key = "demonic",  label = "😈  Demonic" },
+            { key = "crystal",  label = "💎  Crystal" },
+            { key = "burning",  label = "🔥  Burning" },
+            { key = "dragonic", label = "🐉  Dragonic" },
         }
         local killOpts = {
             { key = "SB", label = "🌊  Sea Beast" },
@@ -1751,7 +1756,7 @@ do
         local pSea = createPage("Sea")
         addSection(pSea, "Thông báo sự kiện biển", 1)
         makeTriRow(pSea, "Hạ Sea Beast / Terrorshark", "Kill", 2, killOpts, Settings.killFilter)
-        makeTriRow(pSea, "Đảo sự kiện (<=1500m) & Moon", "Island", 3, islandAlertOpts, Settings.islandAlertFilter)
+        makeTriRow(pSea, "Đảo sự kiện (5 đảo) & Moon", "Island", 3, islandAlertOpts, Settings.islandAlertFilter)
         makeTriRow(pSea, "Mốc Beli / Fragments", "Milestone", 4, milestoneOpts, Settings.milestoneFilter)
         makeTriRow(pSea, "Reset nhân vật (lý do)", "Reset", 5, resetOpts, Settings.resetAlertFilter)
         makeTriRow(pSea, "Văng game (Disconnect)", "Disconnect", 6)
@@ -1856,7 +1861,7 @@ task.spawn(function()
     Util.updateStatus()
     local startMsg = Util.isInDungeon()
         and "Đã bật chế độ theo dõi Dungeon (bắt màn X/Y, báo reset & hết NL)."
-        or "Đã bật chế độ treo SB/TS (noti đảo <=1500m, khóa Anti-Kick đảo 4000m, đã vá lỗi giật đa điểm)."
+        or "Đã bật chế độ treo SB/TS (5 đảo: Skyward/Demonic/Crystal/Burning/Dragonic | <=1500m CAPSLOCK, >1500m thường | khóa Anti-Kick đảo 4000m)."
     Webhook.send("🟢 Script đã chạy! (" .. CFG.HUB_NAME .. " " .. CFG.HUB_VERSION .. ")", startMsg .. "\n" .. Util.getStatsText(), 5763719, 1, false)
 end)
 
@@ -1951,7 +1956,7 @@ pcall(function()
     end
 end)
 
--- ===== MODULE: ĐẢO SỰ KIỆN (SỬA VỊ TRÍ + NOTI <= 1500m) =====
+-- ===== MODULE: 5 ĐẢO SỰ KIỆN (<=1500m CAPSLOCK | >1500m BÌNH THƯỜNG) =====
 local function matchIslandKey(name)
     local norm = string.lower(tostring(name or "")):gsub("[%s_%-]", "")
     if norm == "" then return nil end
@@ -1959,10 +1964,11 @@ local function matchIslandKey(name)
     for _, bad in ipairs(CFG.ISLAND_BAD_WORDS) do
         if norm:find(bad, 1, true) then return nil end
     end
-    if norm:find("prehistoric", 1, true) then return "prehistoric" end
-    if norm:find("mirageisland", 1, true) or norm:find("mysticisland", 1, true) then return "mirage" end
-    if norm:find("kitsuneisland", 1, true) then return "kitsune" end
-    if norm:find("frozendimension", 1, true) then return "frozen" end
+    if norm:find("skyward", 1, true) then return "skyward" end
+    if norm:find("demonic", 1, true) then return "demonic" end
+    if norm:find("crystal", 1, true) then return "crystal" end
+    if norm:find("burning", 1, true) then return "burning" end
+    if norm:find("dragonic", 1, true) then return "dragonic" end
     return nil
 end
 
@@ -1977,7 +1983,8 @@ local function checkIslandObj(obj, source)
             lastSeen = now,
             refs = { [obj] = source or "Map" },
             obj = obj,
-            notified = false,
+            notifiedFar = false,
+            notifiedNear = false,
         }
         State.activeIslands[key] = st
     else
@@ -1988,10 +1995,9 @@ local function checkIslandObj(obj, source)
 end
 
 local function tryNotifyIsland(key, st)
-    if not State.active or not st or st.notified then return end
+    if not State.active or not st then return end
     if not Settings.islandAlertFilter[key] then return end
     local now = os.clock()
-    if (now - (State.islandNotiCooldown[key] or -999)) < CFG.ISLAND_NOTI_COOLDOWN_SEC then return end
 
     local char = player.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -2001,17 +2007,43 @@ local function tryNotifyIsland(key, st)
     if not pos then return end
 
     local distM = Util.studsToMeters((pos - hrp.Position).Magnitude)
-    if distM > CFG.ISLAND_NOTI_MAX_METERS then return end
-
-    st.notified = true
-    State.islandNotiCooldown[key] = now
     local info = CFG.ISLAND_META[key]
-    Webhook.send(
-        info.icon .. " Phát hiện " .. info.label .. "!",
-        Util.getStatsText() .. string.format(" • Khoảng cách: **%dm**", distM),
-        info.color,
-        Mode.Island
-    )
+    if not info then return end
+
+    if distM <= CFG.ISLAND_NOTI_MAX_METERS then
+        -- Trong bán kính <= 1500m: gửi CAPSLOCK
+        if st.notifiedNear then return end
+        st.notifiedNear = true
+        State.islandNotiCooldown[key] = now
+        local tagText = string.format("%s ĐÃ PHÁT HIỆN THẤY ĐẢO %s", string.upper(player.Name), string.upper(info.label))
+        local titleText = string.format("%s ĐÃ PHÁT HIỆN THẤY ĐẢO %s!", info.icon, string.upper(info.label))
+        Webhook.send(
+            titleText,
+            Util.getStatsText() .. string.format(" • Khoảng cách: **%dm**", distM),
+            info.color,
+            Mode.Island,
+            false,
+            nil,
+            tagText
+        )
+    else
+        -- Xa hơn 1500m: vẫn gửi nhưng viết bình thường
+        if st.notifiedFar or st.notifiedNear then return end
+        if (now - (State.islandNotiCooldown[key] or -999)) < CFG.ISLAND_NOTI_COOLDOWN_SEC then return end
+        st.notifiedFar = true
+        State.islandNotiCooldown[key] = now
+        local tagText = string.format("%s phát hiện đảo %s", player.Name, info.label)
+        local titleText = string.format("%s Phát hiện đảo %s", info.icon, info.label)
+        Webhook.send(
+            titleText,
+            Util.getStatsText() .. string.format(" • Khoảng cách: **%dm**", distM),
+            info.color,
+            Mode.Island,
+            false,
+            nil,
+            tagText
+        )
+    end
 end
 
 local function watchIslandFolder(folder, source)
